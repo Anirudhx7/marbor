@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -302,15 +303,20 @@ func runModelsList(flags *globalFlags, node string, stdout, stderr io.Writer) in
 // drifted. Top-level key order may change (keys come out sorted).
 func filterDriftedRaw(raw json.RawMessage) (json.RawMessage, error) {
 	if string(bytes.TrimSpace(raw)) == "null" {
-		return nil, serverErrorf("the server returned null where an object was expected")
+		return nil, errNullEnvelope()
 	}
 	var env map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &env); err != nil {
 		return nil, serverErrorf("could not parse /admin/v1/models response: %v", err)
 	}
+	for key := range env {
+		if (strings.EqualFold(key, "models") && key != "models") || (strings.EqualFold(key, "total_models") && key != "total_models") {
+			return nil, serverErrorf("could not parse /admin/v1/models response: unexpected key %q", key)
+		}
+	}
 	var entries []json.RawMessage
-	if list, ok := env["models"]; ok {
-		if err := json.Unmarshal(list, &entries); err != nil {
+	if models, ok := env["models"]; ok {
+		if err := json.Unmarshal(models, &entries); err != nil {
 			return nil, serverErrorf("could not parse /admin/v1/models response: %v", err)
 		}
 	}
@@ -326,19 +332,27 @@ func filterDriftedRaw(raw json.RawMessage) (json.RawMessage, error) {
 			kept = append(kept, entry)
 		}
 	}
-	list, err := json.Marshal(kept)
+	keptList, err := marshalNoEscape(kept)
 	if err != nil {
 		return nil, serverErrorf("could not encode the filtered models: %v", err)
 	}
-	count, err := json.Marshal(len(kept))
-	if err != nil {
-		return nil, serverErrorf("could not encode the filtered models: %v", err)
-	}
-	env["models"] = list
-	env["total_models"] = count
-	out, err := json.Marshal(env)
+	env["models"] = keptList
+	env["total_models"] = json.RawMessage(strconv.Itoa(len(kept)))
+	out, err := marshalNoEscape(env)
 	if err != nil {
 		return nil, serverErrorf("could not encode the filtered models: %v", err)
 	}
 	return out, nil
+}
+
+// marshalNoEscape encodes v without HTML escaping, so a model name holding
+// &, < or > comes out as the server sent it.
+func marshalNoEscape(v interface{}) (json.RawMessage, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimRight(buf.Bytes(), "\n"), nil
 }

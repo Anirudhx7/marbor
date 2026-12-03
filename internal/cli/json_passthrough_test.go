@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,7 +15,22 @@ import (
 // set.
 func passthroughRun(t *testing.T, status int, body string, asJSON bool, args ...string) (int, string, string) {
 	t.Helper()
+	code, out, errOut, _ := passthroughRunReq(t, status, body, asJSON, args...)
+	return code, out, errOut
+}
+
+// recordedReq is the last request the fake server saw.
+type recordedReq struct {
+	method, path string
+}
+
+// passthroughRunReq is passthroughRun that also returns the request the
+// server received (escaped path, so an encoded node name is visible).
+func passthroughRunReq(t *testing.T, status int, body string, asJSON bool, args ...string) (int, string, string, recordedReq) {
+	t.Helper()
+	var got recordedReq
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = recordedReq{method: r.Method, path: r.URL.EscapedPath()}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
 		w.Write([]byte(body))
@@ -28,22 +44,30 @@ func passthroughRun(t *testing.T, status int, body string, asJSON bool, args ...
 	}
 	var stdout, stderr bytes.Buffer
 	code := Run(full, &stdout, &stderr)
-	return code, stdout.String(), stderr.String()
+	return code, stdout.String(), stderr.String(), got
 }
 
 // sameJSON reports whether a and b decode to equal values, ignoring key order
 // and whitespace.
 func sameJSON(t *testing.T, a, b string) bool {
 	t.Helper()
-	var av, bv interface{}
-	if err := json.Unmarshal([]byte(a), &av); err != nil {
-		t.Fatalf("not JSON: %v (%q)", err, a)
+	decode := func(in string) interface{} {
+		dec := json.NewDecoder(strings.NewReader(in))
+		dec.UseNumber()
+		var v interface{}
+		if err := dec.Decode(&v); err != nil {
+			t.Fatalf("not JSON: %v (%q)", err, in)
+		}
+		return v
 	}
-	if err := json.Unmarshal([]byte(b), &bv); err != nil {
-		t.Fatalf("not JSON: %v (%q)", err, b)
+	am, err := json.Marshal(decode(a))
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
 	}
-	am, _ := json.Marshal(av)
-	bm, _ := json.Marshal(bv)
+	bm, err := json.Marshal(decode(b))
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
 	return string(am) == string(bm)
 }
 
@@ -104,33 +128,140 @@ func TestRun_JSONPassthrough_EmptyListsPrintEmptyArray(t *testing.T) {
 }
 
 func TestRun_JSONPassthrough_NullEnvelopeRejectedOnlyForJSON(t *testing.T) {
-	cases := [][]string{{"models"}, {"models", "list", "node1"}, {"predictive", "decisions"}}
+	cases := [][]string{{"models"}, {"models", "fleet"}, {"models", "fleet", "--drifted-only"}, {"models", "list", "node1"}, {"predictive", "decisions"}}
 	for _, args := range cases {
-		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			code, out, errOut := passthroughRun(t, 200, `null`, true, args...)
-			if code == ExitOK {
-				t.Errorf("expected non-zero exit for null body with --json")
-			}
-			if out != "" {
-				t.Errorf("expected empty stdout, got %q", out)
-			}
-			if errOut == "" {
-				t.Errorf("expected an error message on stderr")
-			}
-			code, _, errOut = passthroughRun(t, 200, `null`, false, args...)
+		for _, body := range []string{`null`, "null\n"} {
+			t.Run(fmt.Sprintf("%s %q", strings.Join(args, " "), body), func(t *testing.T) {
+				code, out, errOut := passthroughRun(t, 200, body, true, args...)
+				if code == ExitOK {
+					t.Errorf("expected non-zero exit for null body with --json")
+				}
+				if out != "" {
+					t.Errorf("expected empty stdout, got %q", out)
+				}
+				if !strings.HasPrefix(errOut, "error: ") {
+					t.Errorf("expected a prefixed error message on stderr, got %q", errOut)
+				}
+			})
+		}
+	}
+}
+
+func TestRun_JSONPassthrough_NullEnvelopeHumanPathUnchanged(t *testing.T) {
+	cases := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"models"}, "NAME"},
+		{[]string{"models", "fleet"}, "NAME"},
+		{[]string{"models", "list", "node1"}, "SIZE"},
+		{[]string{"predictive", "decisions"}, "PREDICTED"},
+	}
+	for _, tc := range cases {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			code, out, errOut := passthroughRun(t, 200, `null`, false, tc.args...)
 			if code != ExitOK {
-				t.Errorf("human path must be unchanged for null body, got exit %d (stderr: %s)", code, errOut)
+				t.Fatalf("human path must be unchanged for null body, got exit %d (stderr: %s)", code, errOut)
+			}
+			if !strings.Contains(out, tc.want) {
+				t.Errorf("expected header %q in %q", tc.want, out)
+			}
+			if n := len(strings.Split(strings.TrimSpace(out), "\n")); n > 1 {
+				t.Errorf("expected a header-only table, got %d lines: %q", n, out)
+			}
+		})
+	}
+}
+
+func TestRun_JSONPassthrough_MalformedAndWrongShapeRejected(t *testing.T) {
+	envelopes := [][]string{{"models"}, {"models", "fleet"}, {"models", "fleet", "--drifted-only"}, {"models", "list", "node1"}, {"predictive", "decisions"}, {"prefix-locality", "stats"}}
+	lists := [][]string{{"cloud", "providers", "list"}, {"models", "alias", "list"}, {"pulls"}}
+	check := func(t *testing.T, body string, args []string) {
+		code, out, errOut := passthroughRun(t, 200, body, true, args...)
+		if code == ExitOK {
+			t.Errorf("expected non-zero exit for body %q", body)
+		}
+		if out != "" {
+			t.Errorf("expected empty stdout, got %q", out)
+		}
+		if errOut == "" {
+			t.Errorf("expected an error message on stderr")
+		}
+	}
+	for _, args := range envelopes {
+		for _, body := range []string{`{"models":[`, `[]`} {
+			t.Run(fmt.Sprintf("%s %q", strings.Join(args, " "), body), func(t *testing.T) { check(t, body, args) })
+		}
+	}
+	for _, args := range lists {
+		for _, body := range []string{`[{"name":`, `{}`} {
+			t.Run(fmt.Sprintf("%s %q", strings.Join(args, " "), body), func(t *testing.T) { check(t, body, args) })
+		}
+	}
+}
+
+func TestRun_JSONPassthrough_RequestPathsAndMethods(t *testing.T) {
+	cases := []struct {
+		args []string
+		body string
+		path string
+	}{
+		{[]string{"models"}, `{"models":[]}`, "/admin/v1/models"},
+		{[]string{"models", "fleet"}, `{"models":[]}`, "/admin/v1/models"},
+		{[]string{"models", "fleet", "--drifted-only"}, `{"models":[]}`, "/admin/v1/models"},
+		{[]string{"models", "list", "node1"}, `{"models":[]}`, "/admin/nodes/node1/models"},
+		{[]string{"models", "list", "gpu box/1"}, `{"models":[]}`, "/admin/nodes/gpu%20box%2F1/models"},
+		{[]string{"cloud", "providers", "list"}, `[]`, "/admin/cloud/providers"},
+		{[]string{"models", "alias", "list"}, `[]`, "/admin/model-aliases"},
+		{[]string{"pulls"}, `[]`, "/admin/pulls"},
+		{[]string{"predictive", "decisions"}, `{"decisions":[]}`, "/admin/predictive/decisions"},
+		{[]string{"prefix-locality", "stats"}, `{"enabled":true,"hits":1,"misses":1}`, "/admin/prefix-locality/stats"},
+	}
+	for _, tc := range cases {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			code, _, errOut, req := passthroughRunReq(t, 200, tc.body, true, tc.args...)
+			if code != ExitOK {
+				t.Fatalf("exit %d (stderr: %s)", code, errOut)
+			}
+			if req.method != http.MethodGet || req.path != tc.path {
+				t.Errorf("request = %s %s, want GET %s", req.method, req.path, tc.path)
+			}
+		})
+	}
+}
+
+func TestRun_JSONPassthrough_NullListFieldsStayAsSent(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+		body string
+	}{
+		{"decisions null", []string{"predictive", "decisions"}, `{"decisions":null}`},
+		{"models null", []string{"models", "list", "node1"}, `{"models":null}`},
+		{"fleet models null", []string{"models", "fleet"}, `{"models":null,"total_models":0}`},
+		{"stats zero hit rate", []string{"prefix-locality", "stats"}, `{"enabled":true,"hits":0,"misses":0,"hit_rate":0}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			code, out, errOut := passthroughRun(t, 200, tc.body, true, tc.args...)
+			if code != ExitOK {
+				t.Fatalf("exit %d (stderr: %s)", code, errOut)
+			}
+			if !sameJSON(t, out, tc.body) {
+				t.Errorf("output differs from server body\n got: %s\nwant: %s", out, tc.body)
 			}
 		})
 	}
 }
 
 func TestRun_JSONPassthrough_NullStatsRejected(t *testing.T) {
-	code, out, _ := passthroughRun(t, 200, `null`, true, "prefix-locality", "stats")
-	if code == ExitOK || out != "" {
-		t.Errorf("expected non-zero exit and empty stdout, got %d %q", code, out)
+	for _, body := range []string{`null`, "null\n"} {
+		code, out, errOut := passthroughRun(t, 200, body, true, "prefix-locality", "stats")
+		if code == ExitOK || out != "" || errOut == "" {
+			t.Errorf("expected non-zero exit, empty stdout and a stderr message, got %d %q %q", code, out, errOut)
+		}
 	}
-	code, _, _ = passthroughRun(t, 200, `null`, false, "prefix-locality", "stats")
+	code, _, _ := passthroughRun(t, 200, `null`, false, "prefix-locality", "stats")
 	if code == ExitOK {
 		t.Errorf("stats without counters was already an error on the human path")
 	}
@@ -139,7 +270,7 @@ func TestRun_JSONPassthrough_NullStatsRejected(t *testing.T) {
 func TestRun_JSONPassthrough_ErrorPathsUnchanged(t *testing.T) {
 	for _, tc := range passthroughCases {
 		for _, status := range []int{401, 500} {
-			t.Run(tc.name, func(t *testing.T) {
+			t.Run(fmt.Sprintf("%s %d", tc.name, status), func(t *testing.T) {
 				code, out, _ := passthroughRun(t, status, `{"error":"nope"}`, true, tc.args...)
 				if code == ExitOK {
 					t.Errorf("expected non-zero exit for status %d", status)
@@ -157,13 +288,13 @@ func TestRun_JSONPassthrough_HumanTablesUnchanged(t *testing.T) {
 		name, want, body string
 		args             []string
 	}{
-		{"models", "NAME", passthroughCases[0].body, []string{"models"}},
-		{"models fleet", "NAME", passthroughCases[1].body, []string{"models", "fleet"}},
-		{"models list", "SIZE", passthroughCases[2].body, []string{"models", "list", "node1"}},
-		{"cloud", "PROVIDER", passthroughCases[3].body, []string{"cloud", "providers", "list"}},
+		{"models", "m1", passthroughCases[0].body, []string{"models"}},
+		{"models fleet", "m1", passthroughCases[1].body, []string{"models", "fleet"}},
+		{"models list", "m1", passthroughCases[2].body, []string{"models", "list", "node1"}},
+		{"cloud", "c1", passthroughCases[3].body, []string{"cloud", "providers", "list"}},
 		{"aliases", "m1", `[{"alias":"m1","target":"t"}]`, []string{"models", "alias", "list"}},
-		{"pulls", "NODE", passthroughCases[5].body, []string{"pulls"}},
-		{"decisions", "PREDICTED", passthroughCases[6].body, []string{"predictive", "decisions"}},
+		{"pulls", "n m", passthroughCases[5].body, []string{"pulls"}},
+		{"decisions", "m false false", passthroughCases[6].body, []string{"predictive", "decisions"}},
 		{"stats", "hits=3 misses=1 hit_rate=75.0%", passthroughCases[7].body, []string{"prefix-locality", "stats"}},
 	}
 	for _, tc := range cases {
@@ -172,7 +303,7 @@ func TestRun_JSONPassthrough_HumanTablesUnchanged(t *testing.T) {
 			if code != ExitOK {
 				t.Fatalf("exit %d (stderr: %s)", code, errOut)
 			}
-			if !strings.Contains(out, tc.want) {
+			if !strings.Contains(strings.Join(strings.Fields(out), " "), tc.want) {
 				t.Errorf("expected %q in %q", tc.want, out)
 			}
 		})
@@ -263,5 +394,71 @@ func TestRun_ModelsFleetDriftedOnly_NullBodyRejected(t *testing.T) {
 	code, out, _ := passthroughRun(t, 200, `null`, true, "models", "fleet", "--drifted-only")
 	if code == ExitOK || out != "" {
 		t.Errorf("expected non-zero exit and empty stdout, got %d %q", code, out)
+	}
+}
+
+func TestRun_ModelsFleetDriftedOnly_DoesNotEscapeHTML(t *testing.T) {
+	entry := `{"name":"a&b<c>","digest_mismatch":true}`
+	body := `{"models":[` + entry + `,{"name":"ok"}],"total_models":2}`
+	code, out, errOut := passthroughRun(t, 200, body, true, "models", "fleet", "--drifted-only")
+	if code != ExitOK {
+		t.Fatalf("exit %d (stderr: %s)", code, errOut)
+	}
+	if !sameJSON(t, out, `{"models":[`+entry+`],"total_models":1}`) || !strings.Contains(out, `"name": "a&b<c>"`) {
+		t.Errorf("entry was altered: %q", out)
+	}
+}
+
+func TestRun_ModelsFleetDriftedOnly_AddsTotalModelsWhenAbsent(t *testing.T) {
+	env := driftedOut(t, `{"models":[{"name":"a","digest_mismatch":true},{"name":"b"}],"healthy_nodes":1}`)
+	if string(env["total_models"]) != "1" {
+		t.Errorf("total_models = %s, want 1", env["total_models"])
+	}
+}
+
+func TestRun_ModelsFleetDriftedOnly_RejectsBadShapes(t *testing.T) {
+	cases := map[string]string{
+		"digest_mismatch string": `{"models":[{"name":"a","digest_mismatch":"yes"}]}`,
+		"models not an array":    `{"models":{"name":"a"}}`,
+		"models is a string":     `{"models":"x"}`,
+		"models key wrong case":  `{"Models":[{"name":"a","digest_mismatch":true}]}`,
+		"total key wrong case":   `{"models":[],"Total_Models":3}`,
+	}
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			code, out, errOut := passthroughRun(t, 200, body, true, "models", "fleet", "--drifted-only")
+			if code != ExitServerError {
+				t.Errorf("exit = %d, want %d (stderr: %s)", code, ExitServerError, errOut)
+			}
+			if out != "" {
+				t.Errorf("expected empty stdout, got %q", out)
+			}
+		})
+	}
+}
+
+func TestRun_ModelsFleetDriftedOnly_HumanTableListsOnlyDrifted(t *testing.T) {
+	body := `{"models":[{"name":"drift-a","digest_mismatch":true},{"name":"clean-b"}],"total_models":2}`
+	code, out, errOut := passthroughRun(t, 200, body, false, "models", "fleet", "--drifted-only")
+	if code != ExitOK {
+		t.Fatalf("exit %d (stderr: %s)", code, errOut)
+	}
+	if !strings.Contains(out, "drift-a") || strings.Contains(out, "clean-b") {
+		t.Errorf("expected only the drifted row, got %q", out)
+	}
+}
+
+func TestRun_JSONPassthrough_OversizedBodyRejected(t *testing.T) {
+	old := adminBodyLimit
+	adminBodyLimit = 64
+	t.Cleanup(func() { adminBodyLimit = old })
+	pad := strings.Repeat("x", 100)
+	code, out, errOut := passthroughRun(t, 200, `[{"name":"`+pad+`"}]`, true, "pulls")
+	if code != ExitServerError || out != "" || !strings.Contains(errOut, "limit") {
+		t.Errorf("expected server error, empty stdout and a limit message, got %d %q %q", code, out, errOut)
+	}
+	code, _, errOut = passthroughRun(t, 200, `[]`, true, "pulls")
+	if code != ExitOK {
+		t.Errorf("a body under the cap must pass, got %d (%s)", code, errOut)
 	}
 }

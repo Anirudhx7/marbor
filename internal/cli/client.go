@@ -615,15 +615,9 @@ type NodeModelEntry struct {
 	Family    string `json:"family,omitempty"`
 }
 
-// NodeModels calls GET /admin/nodes/{name}/models - capability "models.list",
+// NodeModelsRaw calls GET /admin/nodes/{name}/models - capability "models.list",
 // the per-node local inventory (as opposed to Models(), the fleet-wide
-// summary).
-func (c *Client) NodeModels(node string) ([]NodeModelEntry, error) {
-	models, _, err := c.NodeModelsRaw(node)
-	return models, err
-}
-
-// NodeModelsRaw is NodeModels that also returns the response body as
+// summary). It also returns the response body as
 // received, which is what --json prints.
 func (c *Client) NodeModelsRaw(node string) ([]NodeModelEntry, json.RawMessage, error) {
 	body, err := c.getRaw("/admin/nodes/"+urlPathEscape(node)+"/models", "node models")
@@ -639,6 +633,13 @@ func (c *Client) NodeModelsRaw(node string) ([]NodeModelEntry, json.RawMessage, 
 	return out.Models, body, nil
 }
 
+// maxAdminBodyBytes caps how much of a raw admin response is read (32 MiB,
+// matching the server's request cap). adminBodyLimit is the value in force,
+// a variable only so a test can lower it.
+const maxAdminBodyBytes = 32 << 20
+
+var adminBodyLimit int64 = maxAdminBodyBytes
+
 // getRaw GETs a session-authed admin path and returns the response body
 // untouched. what names the response in the read-error message.
 func (c *Client) getRaw(path, what string) (json.RawMessage, error) {
@@ -647,9 +648,12 @@ func (c *Client) getRaw(path, what string) (json.RawMessage, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, adminBodyLimit+1))
 	if err != nil {
 		return nil, serverErrorf("could not read %s response: %v", what, err)
+	}
+	if int64(len(body)) > adminBodyLimit {
+		return nil, serverErrorf("the %s response is larger than the %d byte limit", what, adminBodyLimit)
 	}
 	return body, nil
 }
@@ -3034,13 +3038,7 @@ type ModelAlias struct {
 	InventoryChecked bool   `json:"inventory_checked"`
 }
 
-// ListModelAliases calls GET /admin/model-aliases.
-func (c *Client) ListModelAliases() ([]ModelAlias, error) {
-	aliases, _, err := c.ListModelAliasesRaw()
-	return aliases, err
-}
-
-// ListModelAliasesRaw is ListModelAliases that also returns the response body
+// ListModelAliasesRaw calls GET /admin/model-aliases. It also returns the response body
 // as received, which is what --json prints.
 func (c *Client) ListModelAliasesRaw() ([]ModelAlias, json.RawMessage, error) {
 	body, err := c.getRaw("/admin/model-aliases", "model aliases")
