@@ -13,11 +13,11 @@ import (
 // crossHostServers returns a server that redirects every request to a
 // second server on a different hostname, plus that second server's hit
 // counter. 127.0.0.1 and localhost are different hostnames to the policy.
-func crossHostServers(t *testing.T, code int) (redirecting *httptest.Server, hits *int32, target string) {
+func crossHostServers(t *testing.T, code int) (redirecting *httptest.Server, hits *atomic.Int32, target string) {
 	t.Helper()
-	hits = new(int32)
+	hits = new(atomic.Int32)
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(hits, 1)
+		hits.Add(1)
 		_, _ = w.Write([]byte(`{"models":[],"data":[]}`))
 	}))
 	t.Cleanup(other.Close)
@@ -32,7 +32,7 @@ func crossHostServers(t *testing.T, code int) (redirecting *httptest.Server, hit
 // requireRefused checks the error is a refused redirect naming target (a
 // plain connection refusal would also contain "refused", so match the
 // policy's own wording).
-func requireRefused(t *testing.T, err error, hits *int32, target string) {
+func requireRefused(t *testing.T, err error, hits *atomic.Int32, target string) {
 	t.Helper()
 	if err == nil {
 		t.Fatal("want error for cross-host redirect, got nil")
@@ -40,7 +40,7 @@ func requireRefused(t *testing.T, err error, hits *int32, target string) {
 	if !strings.Contains(err.Error(), "redirect to "+target) {
 		t.Fatalf("error does not name the refused redirect to %s: %v", target, err)
 	}
-	if n := atomic.LoadInt32(hits); n != 0 {
+	if n := hits.Load(); n != 0 {
 		t.Fatalf("second server received %d requests, want 0", n)
 	}
 }
@@ -73,9 +73,9 @@ func TestRedirect_SameHostStillFollowed(t *testing.T) {
 }
 
 func TestRedirect_LlamaCppUnloadPostCrossHostRefused(t *testing.T) {
-	var otherHits int32
+	var otherHits atomic.Int32
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(&otherHits, 1)
+		otherHits.Add(1)
 	}))
 	t.Cleanup(other.Close)
 	target := strings.Replace(other.URL, "127.0.0.1", "localhost", 1)
@@ -100,7 +100,7 @@ func TestRedirect_RuntimeDetectCrossHostNotDetected(t *testing.T) {
 	if all := newLocalhostRuntimeDetector().DetectAll(context.Background()); len(all) != 0 {
 		t.Fatalf("redirected runtime must not be detected, got %+v", all)
 	}
-	if n := atomic.LoadInt32(hits); n != 0 {
+	if n := hits.Load(); n != 0 {
 		t.Fatalf("second server received %d requests", n)
 	}
 }
@@ -127,7 +127,7 @@ func TestRedirect_EnrollmentRefusedMessage(t *testing.T) {
 	if strings.Contains(msg, "spent") {
 		t.Fatalf("message must not suggest a spent code: %s", msg)
 	}
-	if n := atomic.LoadInt32(hits); n != 0 {
+	if n := hits.Load(); n != 0 {
 		t.Fatalf("second server received %d requests", n)
 	}
 }
@@ -158,7 +158,7 @@ func TestRedirect_EnrollmentPostSameHostRefused(t *testing.T) {
 
 func TestRedirect_EnrollmentUnfollowedThreeXXNamesLocation(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("x") == "" && strings.HasSuffix(r.URL.Path, "/enroll") {
+		if strings.HasSuffix(r.URL.Path, "/enroll") {
 			w.Header().Set("Location", "/elsewhere?k=secret")
 		}
 		w.WriteHeader(http.StatusMultipleChoices)
@@ -181,9 +181,9 @@ func TestRedirect_EnrollmentUnfollowedThreeXXNamesLocation(t *testing.T) {
 }
 
 func TestRedirect_ClientFollowsThreeHopsThenStops(t *testing.T) {
-	var n int32
+	var n atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(&n, 1)
+		n.Add(1)
 		http.Redirect(w, r, "/hop", http.StatusFound)
 	}))
 	t.Cleanup(srv.Close)
@@ -198,7 +198,7 @@ func TestRedirect_ClientFollowsThreeHopsThenStops(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "too many redirects") {
 		t.Fatalf("want hop cap error, got %v", err)
 	}
-	if got := atomic.LoadInt32(&n); got != maxRuntimeRedirects+1 {
+	if got := n.Load(); got != maxRuntimeRedirects+1 {
 		t.Fatalf("server saw %d requests, want %d", got, maxRuntimeRedirects+1)
 	}
 }

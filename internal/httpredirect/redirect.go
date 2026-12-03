@@ -103,3 +103,22 @@ func safeTarget(u *url.URL) string {
 	c := url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}
 	return c.String()
 }
+
+// LocationTarget returns the Location header of a 3xx response for display:
+// resolved against the request URL when relative, and without its query or
+// userinfo. It returns "" when the header is absent. A Location that cannot
+// be parsed is returned as sent.
+func LocationTarget(resp *http.Response) string {
+	loc := resp.Header.Get("Location")
+	if loc == "" {
+		return ""
+	}
+	u, err := url.Parse(loc)
+	if err != nil {
+		return loc
+	}
+	if resp.Request != nil && resp.Request.URL != nil {
+		u = resp.Request.URL.ResolveReference(u)
+	}
+	return safeTarget(u)
+}

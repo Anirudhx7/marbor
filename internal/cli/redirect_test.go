@@ -205,10 +205,11 @@ func TestRedirect_TooManyHopsDoesNotAdviseFinalURL(t *testing.T) {
 // transport below maps those two addresses onto local test servers. This
 // exercises a real http to https 307 POST upgrade, body replay included.
 func TestRedirect_LoginPostHTTPToHTTPSUpgradeReplaysBody(t *testing.T) {
-	var gotBody atomic.Value
+	var gotBody atomic.Pointer[string]
 	tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
-		gotBody.Store(string(b))
+		body := string(b)
+		gotBody.Store(&body)
 		http.SetCookie(w, &http.Cookie{Name: "marbor_session", Value: "tok2"})
 		_, _ = w.Write([]byte(`{"username":"u","role":"admin"}`))
 	}))
@@ -235,8 +236,8 @@ func TestRedirect_LoginPostHTTPToHTTPSUpgradeReplaysBody(t *testing.T) {
 	if c.Token != "tok2" {
 		t.Fatalf("token = %q", c.Token)
 	}
-	if b, _ := gotBody.Load().(string); !strings.Contains(b, `"password":"p"`) {
-		t.Fatalf("body not replayed over the upgrade hop: %q", b)
+	if b := gotBody.Load(); b == nil || !strings.Contains(*b, `"password":"p"`) {
+		t.Fatalf("body not replayed over the upgrade hop: %v", b)
 	}
 }
 
@@ -255,5 +256,25 @@ func TestRedirect_ClientPolicyIsSameHost(t *testing.T) {
 	}
 	if err := c.HTTPClient.CheckRedirect(req, []*http.Request{first}); err == nil {
 		t.Fatal("cross-host redirect allowed by default client")
+	}
+
+	// Hop cap on the real client: 3 same-host hops followed, 4th refused.
+	via := []*http.Request{first}
+	for i := 1; i <= 3; i++ {
+		next, err := http.NewRequest(http.MethodGet, "http://h/x", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.HTTPClient.CheckRedirect(next, via); err != nil {
+			t.Fatalf("hop %d refused: %v", i, err)
+		}
+		via = append(via, next)
+	}
+	fourth, err := http.NewRequest(http.MethodGet, "http://h/x", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.HTTPClient.CheckRedirect(fourth, via); err == nil || !strings.Contains(err.Error(), "too many redirects") {
+		t.Fatalf("4th hop: want too many redirects, got %v", err)
 	}
 }

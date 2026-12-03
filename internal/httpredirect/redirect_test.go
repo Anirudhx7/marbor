@@ -129,8 +129,7 @@ func TestRelativeLocationResolved(t *testing.T) {
 	if err := SameHost(3)(req, via); err != nil {
 		t.Fatal(err)
 	}
-	// A relative Location that lands on another host's path is not possible,
-	// but an absolute one is refused.
+	// An absolute Location on another host is refused.
 	other, err := base.Parse("http://evil/c")
 	if err != nil {
 		t.Fatal(err)
@@ -147,8 +146,9 @@ func TestSameHostFirstRequestMethodDecides(t *testing.T) {
 	post := mkReq(t, "POST", "http://h/a")
 	req := mkReq(t, "GET", "http://h/b")
 	req.Response = &http.Response{StatusCode: 302}
-	if err := SameHost(3)(req, []*http.Request{post}); err == nil {
-		t.Fatal("want refusal for POST chain turned GET")
+	err := SameHost(3)(req, []*http.Request{post})
+	if err == nil || !strings.Contains(err.Error(), "POST request got status 302") {
+		t.Fatalf("want POST refusal naming status 302, got %v", err)
 	}
 }
 
@@ -164,15 +164,45 @@ func TestSameHostPostHopCap(t *testing.T) {
 
 func TestSameHostNonPositiveMaxHopsFollowsNone(t *testing.T) {
 	for _, n := range []int{0, -1} {
-		if err := check3(t, n); err == nil {
+		if err := getRedirectErr(t, n); err == nil {
 			t.Fatalf("maxHops %d: want refusal", n)
 		}
 	}
 }
 
-func check3(t *testing.T, maxHops int) error {
+func getRedirectErr(t *testing.T, maxHops int) error {
 	t.Helper()
 	req := mkReq(t, "GET", "http://h/b")
 	req.Response = &http.Response{StatusCode: 302}
 	return SameHost(maxHops)(req, []*http.Request{mkReq(t, "GET", "http://h/a")})
+}
+
+func TestLocationTarget(t *testing.T) {
+	reqURL, err := url.Parse("http://h/a/b?q=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name string
+		loc  string
+		req  *http.Request
+		want string
+	}{
+		{"absent", "", &http.Request{URL: reqURL}, ""},
+		{"relative resolved, query dropped", "../c?k=secret", &http.Request{URL: reqURL}, "http://h/c"},
+		{"absolute strips query and userinfo", "http://u:pw@other:81/p?k=secret", &http.Request{URL: reqURL}, "http://other:81/p"},
+		{"relative without request stays as sent path", "/c?k=secret", nil, "/c"},
+		{"unparseable returned as sent", "http://[bad", &http.Request{URL: reqURL}, "http://[bad"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := &http.Response{Header: http.Header{}, Request: tc.req}
+			if tc.loc != "" {
+				resp.Header.Set("Location", tc.loc)
+			}
+			if got := LocationTarget(resp); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
 }
