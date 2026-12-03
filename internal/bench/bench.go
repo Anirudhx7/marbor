@@ -207,10 +207,13 @@ func roundTo1(v float64) float64 {
 	return math.Round(v*10) / 10
 }
 
+// maxRedirectHops is how many same-host redirects a bench run follows.
+const maxRedirectHops = 3
+
 // newClient builds the HTTP client for a bench run. Redirects are followed
 // only within the target host, so the API key is never sent elsewhere.
 func newClient(timeout time.Duration) *http.Client {
-	return &http.Client{Timeout: timeout, CheckRedirect: httpredirect.SameHost(3)}
+	return &http.Client{Timeout: timeout, CheckRedirect: httpredirect.SameHost(maxRedirectHops)}
 }
 
 // detectModel calls GET /v1/models on marbor and returns the first model ID.

@@ -23,7 +23,9 @@ func (e *RefusedError) Error() string {
 }
 
 // SameHost returns a CheckRedirect function that follows at most maxHops
-// redirects, all on the host of the original request. The rules are:
+// redirects, all on the host of the original request; a maxHops of zero or
+// less follows none. A trailing dot on a hostname is ignored when comparing.
+// The rules are:
 //   - scheme must be http or https, and https is never downgraded to http
 //   - hostname must match the original request (case-insensitive)
 //   - port must match the previous hop, except an http to https upgrade

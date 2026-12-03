@@ -10,6 +10,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -163,6 +164,12 @@ func exchangeEnrollmentCode(serverBaseURL, code string) (string, error) {
 		return "", fmt.Errorf("could not reach marbor at %s: %w", serverBaseURL, err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		if loc := resp.Header.Get("Location"); loc != "" {
+			return "", fmt.Errorf("marbor answered enrollment with a redirect (HTTP %d) to %s that was not followed; set the marbor address to its final URL", resp.StatusCode, redirectTarget(resp, loc))
+		}
+		return "", fmt.Errorf("marbor answered enrollment with a redirect (HTTP %d) and no Location; set the marbor address to its final URL", resp.StatusCode)
+	}
 	if resp.StatusCode != http.StatusOK {
 		reason, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		reasonStr := strings.TrimSpace(string(reason))
@@ -342,4 +349,17 @@ func runServiceRegenCert(args []string) {
 		return
 	}
 	log.Printf("marbor-agent service (%s) TLS certificate regenerated (new fingerprint: %s) and service restarted. Re-confirm and re-pin this node from the marbor admin UI/CLI.", service.Name, fingerprint)
+}
+
+// redirectTarget shows a Location header without its query or userinfo,
+// resolved against the request URL when it is relative.
+func redirectTarget(resp *http.Response, loc string) string {
+	u, err := url.Parse(loc)
+	if err != nil {
+		return loc
+	}
+	if resp.Request != nil && resp.Request.URL != nil {
+		u = resp.Request.URL.ResolveReference(u)
+	}
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}).String()
 }

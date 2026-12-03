@@ -599,6 +599,9 @@ func (c *Client) DeleteNodeModel(node, model string) (*NodeDeleteModelResult, er
 		return nil, authErrorf("%s%s", readErrorMessage(resp.Body), c.savedSessionHint())
 	}
 
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return nil, c.redirectStatusError(resp)
+	}
 	var out NodeDeleteModelResult
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		return nil, serverErrorf("could not parse delete response: %v", err)
@@ -2258,6 +2261,9 @@ func (c *Client) SetModelConfig(rawBody json.RawMessage) (json.RawMessage, error
 		return nil, c.reachError(err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return nil, c.redirectStatusError(resp)
+	}
 	if resp.StatusCode >= 400 {
 		return nil, userErrorf("%s", readErrorMessage(resp.Body))
 	}
@@ -2896,6 +2902,9 @@ func (c *Client) ChangePassword(currentPassword, newPassword string) error {
 		return c.reachError(err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return c.redirectStatusError(resp)
+	}
 	if resp.StatusCode >= 400 {
 		return userErrorf("%s", readErrorMessage(resp.Body))
 	}
@@ -2922,6 +2931,9 @@ func (c *Client) SkipPasswordChange() error {
 		return c.reachError(err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return c.redirectStatusError(resp)
+	}
 	if resp.StatusCode >= 400 {
 		return userErrorf("%s", readErrorMessage(resp.Body))
 	}
@@ -3031,6 +3043,8 @@ func (c *Client) SetModelAlias(alias, target string) (ModelAlias, error) {
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		return ModelAlias{}, authErrorf("%s%s", readErrorMessage(resp.Body), c.savedSessionHint())
+	case resp.StatusCode >= 300 && resp.StatusCode < 400:
+		return ModelAlias{}, c.redirectStatusError(resp)
 	case resp.StatusCode >= 500:
 		return ModelAlias{}, serverErrorf("unexpected response (%d): %s", resp.StatusCode, readErrorMessage(resp.Body))
 	case resp.StatusCode >= 400:

@@ -113,11 +113,66 @@ func TestRefusedErrorHidesQueryAndUserinfo(t *testing.T) {
 }
 
 func TestRelativeLocationResolved(t *testing.T) {
-	base, _ := url.Parse("http://h/a/b")
-	loc, _ := base.Parse("../c")
+	base, err := url.Parse("http://h/a/b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	loc, err := base.Parse("../c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loc.String() != "http://h/c" {
+		t.Fatalf("resolved = %s", loc)
+	}
 	req := &http.Request{Method: "GET", URL: loc, Response: &http.Response{StatusCode: 302}}
 	via := []*http.Request{{Method: "GET", URL: base}}
 	if err := SameHost(3)(req, via); err != nil {
 		t.Fatal(err)
 	}
+	// A relative Location that lands on another host's path is not possible,
+	// but an absolute one is refused.
+	other, err := base.Parse("http://evil/c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.URL = other
+	if err := SameHost(3)(req, via); err == nil {
+		t.Fatal("want refusal")
+	}
+}
+
+func TestSameHostFirstRequestMethodDecides(t *testing.T) {
+	// The redirected request is a GET (as net/http makes after a 302), but
+	// the original was a POST, so the policy for POST applies.
+	post := mkReq(t, "POST", "http://h/a")
+	req := mkReq(t, "GET", "http://h/b")
+	req.Response = &http.Response{StatusCode: 302}
+	if err := SameHost(3)(req, []*http.Request{post}); err == nil {
+		t.Fatal("want refusal for POST chain turned GET")
+	}
+}
+
+func TestSameHostPostHopCap(t *testing.T) {
+	via := []*http.Request{mkReq(t, "POST", "http://h/1"), mkReq(t, "POST", "http://h/2"), mkReq(t, "POST", "http://h/3")}
+	req := mkReq(t, "POST", "http://h/4")
+	req.Response = &http.Response{StatusCode: 307}
+	err := SameHost(2)(req, via)
+	if err == nil || !strings.Contains(err.Error(), "too many") {
+		t.Fatalf("want hop cap, got %v", err)
+	}
+}
+
+func TestSameHostNonPositiveMaxHopsFollowsNone(t *testing.T) {
+	for _, n := range []int{0, -1} {
+		if err := check3(t, n); err == nil {
+			t.Fatalf("maxHops %d: want refusal", n)
+		}
+	}
+}
+
+func check3(t *testing.T, maxHops int) error {
+	t.Helper()
+	req := mkReq(t, "GET", "http://h/b")
+	req.Response = &http.Response{StatusCode: 302}
+	return SameHost(maxHops)(req, []*http.Request{mkReq(t, "GET", "http://h/a")})
 }

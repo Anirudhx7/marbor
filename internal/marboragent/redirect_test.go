@@ -29,13 +29,16 @@ func crossHostServers(t *testing.T, code int) (redirecting *httptest.Server, hit
 	return redirecting, hits, target
 }
 
-func requireRefused(t *testing.T, err error, hits *int32) {
+// requireRefused checks the error is a refused redirect naming target (a
+// plain connection refusal would also contain "refused", so match the
+// policy's own wording).
+func requireRefused(t *testing.T, err error, hits *int32, target string) {
 	t.Helper()
 	if err == nil {
 		t.Fatal("want error for cross-host redirect, got nil")
 	}
-	if !strings.Contains(err.Error(), "refused") {
-		t.Fatalf("error does not mention refusal: %v", err)
+	if !strings.Contains(err.Error(), "redirect to "+target) {
+		t.Fatalf("error does not name the refused redirect to %s: %v", target, err)
 	}
 	if n := atomic.LoadInt32(hits); n != 0 {
 		t.Fatalf("second server received %d requests, want 0", n)
@@ -43,15 +46,15 @@ func requireRefused(t *testing.T, err error, hits *int32) {
 }
 
 func TestRedirect_ListModelsCrossHostRefused(t *testing.T) {
-	srv, hits, _ := crossHostServers(t, http.StatusFound)
+	srv, hits, target := crossHostServers(t, http.StatusFound)
 	_, err := listViaOllamaTags(context.Background(), srv.URL)
-	requireRefused(t, err, hits)
+	requireRefused(t, err, hits, target+"/api/tags")
 }
 
 func TestRedirect_HealthChecksCrossHostRefused(t *testing.T) {
-	srv, hits, _ := crossHostServers(t, http.StatusFound)
-	requireRefused(t, healthCheckViaOllamaTags(context.Background(), srv.URL), hits)
-	requireRefused(t, healthCheckViaHTTPGet("/health")(context.Background(), srv.URL), hits)
+	srv, hits, target := crossHostServers(t, http.StatusFound)
+	requireRefused(t, healthCheckViaOllamaTags(context.Background(), srv.URL), hits, target+"/api/tags")
+	requireRefused(t, healthCheckViaHTTPGet("/health")(context.Background(), srv.URL), hits, target+"/health")
 }
 
 func TestRedirect_SameHostStillFollowed(t *testing.T) {
@@ -63,7 +66,7 @@ func TestRedirect_SameHostStillFollowed(t *testing.T) {
 		_, _ = w.Write([]byte(`{"models":[]}`))
 	})
 	srv := httptest.NewServer(mux)
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 	if err := healthCheckViaOllamaTags(context.Background(), srv.URL); err != nil {
 		t.Fatalf("same-host redirect should be followed: %v", err)
 	}
@@ -74,7 +77,7 @@ func TestRedirect_LlamaCppUnloadPostCrossHostRefused(t *testing.T) {
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt32(&otherHits, 1)
 	}))
-	defer other.Close()
+	t.Cleanup(other.Close)
 	target := strings.Replace(other.URL, "127.0.0.1", "localhost", 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
@@ -83,9 +86,9 @@ func TestRedirect_LlamaCppUnloadPostCrossHostRefused(t *testing.T) {
 		}
 		http.Redirect(w, r, target+"/models/unload", http.StatusTemporaryRedirect)
 	}))
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 	err := unloadViaLlamaCppRouter(context.Background(), srv.URL, "m1", "", "")
-	requireRefused(t, err, &otherHits)
+	requireRefused(t, err, &otherHits, target+"/models/unload")
 }
 
 func TestRedirect_RuntimeDetectCrossHostNotDetected(t *testing.T) {
@@ -103,10 +106,11 @@ func TestRedirect_RuntimeDetectCrossHostNotDetected(t *testing.T) {
 }
 
 func TestRedirect_SchedulerClientCrossHostRefused(t *testing.T) {
-	srv, hits, _ := crossHostServers(t, http.StatusFound)
-	c := newRuntimeHTTPClient(5 * time.Second)
-	_, err := fetchPrometheusSamples(context.Background(), c, srv.URL)
-	requireRefused(t, err, hits)
+	srv, hits, target := crossHostServers(t, http.StatusFound)
+	// Use the client the scheduler itself holds, not a hand-built one.
+	s := newSchedulerWithBackends("test", nil, nil, nil)
+	_, err := fetchPrometheusSamples(context.Background(), s.runtimeClient, srv.URL)
+	requireRefused(t, err, hits, target+"/metrics")
 }
 
 func TestRedirect_EnrollmentRefusedMessage(t *testing.T) {
@@ -128,12 +132,73 @@ func TestRedirect_EnrollmentRefusedMessage(t *testing.T) {
 	}
 }
 
-func TestRedirect_ClientPolicyAndTimeout(t *testing.T) {
-	c := newRuntimeHTTPClient(3 * time.Second)
-	if c.Timeout != 3*time.Second || c.CheckRedirect == nil {
-		t.Fatalf("client = %+v", c)
+func TestRedirect_FetchLlamaCppRouterModelsCrossHostRefused(t *testing.T) {
+	srv, hits, target := crossHostServers(t, http.StatusFound)
+	_, err := fetchLlamaCppRouterModels(context.Background(), srv.URL)
+	requireRefused(t, err, hits, target+"/models")
+}
+
+func TestRedirect_EnrollmentPostSameHostRefused(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/admin/agent/enroll", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/enroll2", http.StatusTemporaryRedirect)
+	})
+	mux.HandleFunc("/enroll2", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"token":"tok"}`))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	// A POST 307 on the same scheme is not replayed; it must fail with the
+	// refusal, not silently succeed or claim the code was spent.
+	_, err := exchangeEnrollmentCode(srv.URL, "code")
+	if err == nil || strings.Contains(err.Error(), "spent") || !strings.Contains(err.Error(), "redirected enrollment to "+srv.URL+"/enroll2") {
+		t.Fatalf("want named refusal, got %v", err)
 	}
-	if z := newRuntimeHTTPClient(0); z.Timeout != 0 || z.CheckRedirect == nil {
-		t.Fatalf("zero-timeout client = %+v", z)
+}
+
+func TestRedirect_EnrollmentUnfollowedThreeXXNamesLocation(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("x") == "" && strings.HasSuffix(r.URL.Path, "/enroll") {
+			w.Header().Set("Location", "/elsewhere?k=secret")
+		}
+		w.WriteHeader(http.StatusMultipleChoices)
+	}))
+	t.Cleanup(srv.Close)
+	_, err := exchangeEnrollmentCode(srv.URL, "code")
+	if err == nil || !strings.Contains(err.Error(), srv.URL+"/elsewhere") ||
+		strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "spent") {
+		t.Fatalf("want Location named without query or spent text, got %v", err)
+	}
+
+	noLoc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotModified)
+	}))
+	t.Cleanup(noLoc.Close)
+	_, err = exchangeEnrollmentCode(noLoc.URL, "code")
+	if err == nil || !strings.Contains(err.Error(), "no Location") || strings.Contains(err.Error(), "spent") {
+		t.Fatalf("want no-Location message, got %v", err)
+	}
+}
+
+func TestRedirect_ClientFollowsThreeHopsThenStops(t *testing.T) {
+	var n int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&n, 1)
+		http.Redirect(w, r, "/hop", http.StatusFound)
+	}))
+	t.Cleanup(srv.Close)
+	c := newRuntimeHTTPClient(3 * time.Second)
+	if c.Timeout != 3*time.Second {
+		t.Fatalf("timeout = %v", c.Timeout)
+	}
+	if z := newRuntimeHTTPClient(0); z.Timeout != 0 {
+		t.Fatalf("zero timeout = %v", z.Timeout)
+	}
+	_, err := c.Get(srv.URL + "/start")
+	if err == nil || !strings.Contains(err.Error(), "too many redirects") {
+		t.Fatalf("want hop cap error, got %v", err)
+	}
+	if got := atomic.LoadInt32(&n); got != maxRuntimeRedirects+1 {
+		t.Fatalf("server saw %d requests, want %d", got, maxRuntimeRedirects+1)
 	}
 }

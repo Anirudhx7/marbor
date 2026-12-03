@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/Anirudhx7/marbor/internal/httpredirect"
 )
@@ -17,7 +18,10 @@ const maxRedirectHops = 3
 func (c *Client) reachError(err error) error {
 	var refused *httpredirect.RefusedError
 	if errors.As(err, &refused) {
-		return serverErrorf("%s; set the server address to the final URL (%s asked for a redirect)", refused.Error(), c.BaseURL)
+		if strings.HasPrefix(refused.Reason, "too many redirects") {
+			return serverErrorf("%s from %s", refused.Error(), c.BaseURL)
+		}
+		return serverErrorf("%s; set the server address to the final URL", refused.Error())
 	}
 	return serverErrorf("could not reach %s: %v", c.BaseURL, err)
 }
@@ -31,7 +35,11 @@ func (c *Client) redirectStatusError(resp *http.Response) error {
 		return serverErrorf("unexpected response (%d) from %s with no Location header", resp.StatusCode, c.BaseURL)
 	}
 	shown := loc
-	if u, err := url.Parse(loc); err == nil {
+	u, err := url.Parse(loc)
+	if err == nil && resp.Request != nil && resp.Request.URL != nil {
+		u = resp.Request.URL.ResolveReference(u)
+	}
+	if err == nil {
 		shown = (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}).String()
 	}
 	return serverErrorf("%s redirected the request (%d) to %s; set the server address to the final URL", c.BaseURL, resp.StatusCode, shown)
