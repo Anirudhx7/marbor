@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -57,6 +58,10 @@ func sameJSON(t *testing.T, a, b string) bool {
 		var v interface{}
 		if err := dec.Decode(&v); err != nil {
 			t.Fatalf("not JSON: %v (%q)", err, in)
+		}
+		var extra interface{}
+		if err := dec.Decode(&extra); err != io.EOF {
+			t.Fatalf("trailing data after the first JSON value (%v): %q", err, in)
 		}
 		return v
 	}
@@ -257,8 +262,8 @@ func TestRun_JSONPassthrough_NullListFieldsStayAsSent(t *testing.T) {
 func TestRun_JSONPassthrough_NullStatsRejected(t *testing.T) {
 	for _, body := range []string{`null`, "null\n"} {
 		code, out, errOut := passthroughRun(t, 200, body, true, "prefix-locality", "stats")
-		if code == ExitOK || out != "" || errOut == "" {
-			t.Errorf("expected non-zero exit, empty stdout and a stderr message, got %d %q %q", code, out, errOut)
+		if code == ExitOK || out != "" || !strings.HasPrefix(errOut, "error: ") {
+			t.Errorf("expected non-zero exit, empty stdout and a prefixed stderr message, got %d %q %q", code, out, errOut)
 		}
 	}
 	code, _, _ := passthroughRun(t, 200, `null`, false, "prefix-locality", "stats")
@@ -460,5 +465,64 @@ func TestRun_JSONPassthrough_OversizedBodyRejected(t *testing.T) {
 	code, _, errOut = passthroughRun(t, 200, `[]`, true, "pulls")
 	if code != ExitOK {
 		t.Errorf("a body under the cap must pass, got %d (%s)", code, errOut)
+	}
+}
+
+func TestRun_ModelsFleetDriftedOnly_CaseVariantKeyMessage(t *testing.T) {
+	code, out, errOut := passthroughRun(t, 200, `{"Models":[]}`, true, "models", "fleet", "--drifted-only")
+	want := `key "Models" differs only in case from "models"`
+	if code != ExitServerError || out != "" || !strings.Contains(errOut, want) {
+		t.Errorf("got %d %q %q, want a message containing %s", code, out, errOut, want)
+	}
+}
+
+func TestRun_JSONPassthrough_BodyAtLimitPassesOnePastFails(t *testing.T) {
+	old := adminBodyLimit
+	adminBodyLimit = 64
+	t.Cleanup(func() { adminBodyLimit = old })
+	atLimit := "[]" + strings.Repeat(" ", 62)
+	code, out, errOut := passthroughRun(t, 200, atLimit, true, "pulls")
+	if code != ExitOK || strings.TrimSpace(out) != "[]" {
+		t.Errorf("a body of exactly the limit must pass, got %d %q (%s)", code, out, errOut)
+	}
+	code, out, errOut = passthroughRun(t, 200, atLimit+" ", true, "pulls")
+	if code != ExitServerError || out != "" || !strings.Contains(errOut, "limit") {
+		t.Errorf("a body one byte over must fail, got %d %q %q", code, out, errOut)
+	}
+}
+
+func TestRun_JSONPassthrough_EmptyObjectEnvelopePassesThrough(t *testing.T) {
+	for _, args := range [][]string{{"models"}, {"models", "list", "node1"}, {"predictive", "decisions"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			code, out, errOut := passthroughRun(t, 200, `{}`, true, args...)
+			if code != ExitOK || !sameJSON(t, out, `{}`) {
+				t.Errorf("expected {} passed through, got %d %q (%s)", code, out, errOut)
+			}
+		})
+	}
+}
+
+func TestRun_ModelsFleetDriftedOnly_BadEntriesAndNullFlag(t *testing.T) {
+	for _, body := range []string{`{"models":[null,1]}`, `{"models":[1]}`, `{"models":["x"]}`} {
+		code, out, errOut := passthroughRun(t, 200, body, true, "models", "fleet", "--drifted-only")
+		if code != ExitServerError || out != "" || !strings.HasPrefix(errOut, "error: ") {
+			t.Errorf("body %s: expected server error, got %d %q %q", body, code, out, errOut)
+		}
+	}
+	env := driftedOut(t, `{"models":[{"name":"a","digest_mismatch":null}]}`)
+	if string(env["models"]) != "[]" || string(env["total_models"]) != "0" {
+		t.Errorf("a null digest_mismatch is not drifted, got %v", env)
+	}
+}
+
+func TestRun_ModelsFleetDriftedOnly_LineSeparatorsStayLiteral(t *testing.T) {
+	name := "a" + string(rune(0x2028)) + "b" + string(rune(0x2029)) + "c"
+	entry := `{"name":"` + name + `","digest_mismatch":true}`
+	code, out, errOut := passthroughRun(t, 200, `{"models":[`+entry+`]}`, true, "models", "fleet", "--drifted-only")
+	if code != ExitOK {
+		t.Fatalf("exit %d (stderr: %s)", code, errOut)
+	}
+	if !strings.Contains(out, name) || strings.Contains(out, `\u2028`) || strings.Contains(out, `\u2029`) {
+		t.Errorf("U+2028/U+2029 must come out literally, got %q", out)
 	}
 }

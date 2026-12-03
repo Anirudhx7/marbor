@@ -309,9 +309,11 @@ func filterDriftedRaw(raw json.RawMessage) (json.RawMessage, error) {
 	if err := json.Unmarshal(raw, &env); err != nil {
 		return nil, serverErrorf("could not parse /admin/v1/models response: %v", err)
 	}
+	// Duplicate exact keys are not rejected: the map decode keeps the last
+	// value. Only a key that differs from the expected one in letter case is.
 	for key := range env {
-		if (strings.EqualFold(key, "models") && key != "models") || (strings.EqualFold(key, "total_models") && key != "total_models") {
-			return nil, serverErrorf("could not parse /admin/v1/models response: unexpected key %q", key)
+		if want, ok := caseVariantOf(key); ok {
+			return nil, serverErrorf("could not parse /admin/v1/models response: key %q differs only in case from %q", key, want)
 		}
 	}
 	var entries []json.RawMessage
@@ -345,9 +347,20 @@ func filterDriftedRaw(raw json.RawMessage) (json.RawMessage, error) {
 	return out, nil
 }
 
+// caseVariantOf reports the expected lowercase envelope key that key matches
+// only when letter case is ignored (for example "Models" -> "models").
+func caseVariantOf(key string) (string, bool) {
+	for _, want := range []string{"models", "total_models"} {
+		if key != want && strings.EqualFold(key, want) {
+			return want, true
+		}
+	}
+	return "", false
+}
+
 // marshalNoEscape encodes v without HTML escaping, so a model name holding
 // &, < or > comes out as the server sent it.
-func marshalNoEscape(v interface{}) (json.RawMessage, error) {
+func marshalNoEscape(v any) (json.RawMessage, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)

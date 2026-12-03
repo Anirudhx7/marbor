@@ -615,10 +615,10 @@ type NodeModelEntry struct {
 	Family    string `json:"family,omitempty"`
 }
 
-// NodeModelsRaw calls GET /admin/nodes/{name}/models - capability "models.list",
-// the per-node local inventory (as opposed to Models(), the fleet-wide
-// summary). It also returns the response body as
-// received, which is what --json prints.
+// NodeModelsRaw calls GET /admin/nodes/{name}/models - capability
+// "models.list", the per-node local inventory (as opposed to Models(), the
+// fleet-wide summary). It also returns the response body as received, which
+// is what --json prints.
 func (c *Client) NodeModelsRaw(node string) ([]NodeModelEntry, json.RawMessage, error) {
 	body, err := c.getRaw("/admin/nodes/"+urlPathEscape(node)+"/models", "node models")
 	if err != nil {
@@ -634,8 +634,8 @@ func (c *Client) NodeModelsRaw(node string) ([]NodeModelEntry, json.RawMessage, 
 }
 
 // maxAdminBodyBytes caps how much of a raw admin response is read (32 MiB,
-// far above any real list). adminBodyLimit is the value in force,
-// a variable only so a test can lower it.
+// far above any real list). adminBodyLimit is the value in force, a variable
+// only so a test can lower it; a test that lowers it must not use t.Parallel.
 const maxAdminBodyBytes = 32 << 20
 
 var adminBodyLimit int64 = maxAdminBodyBytes
