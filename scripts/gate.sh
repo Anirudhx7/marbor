@@ -11,7 +11,7 @@
 #   2. Sanity     - step 4/7 below. Fast, targeted `go test` for only the
 #                   packages whose .go files changed - a quick signal before
 #                   spending 4-6 minutes on the full suite. Runs here and in
-#                   CI's go-checks job, right before Regression.
+#                   CI's go-checks job, alongside the Regression shards.
 #   3. Regression - step 5/7 below. Full `go test -race ./...`, exhaustive,
 #                   unconditional, unchanged by the Sanity tier's existence.
 set -euo pipefail

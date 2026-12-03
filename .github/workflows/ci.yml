@@ -119,15 +119,8 @@ jobs:
           GATE_SANITY_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
         run: bash scripts/sanity.sh
 
-      - name: Run Go Tests (race detector)
-        # -race catches concurrent map/mutex bugs (shared state in auth, router, admin).
-        # Timeout guards against hangs in integration tests. internal/admin alone already
-        # runs ~120s under -race (many NewServer-per-test integration tests), so 120s left
-        # no real margin - bumped to 300s, then to 600s once the package total
-        # reached ~300s on CI and the limit killed a passing run mid-test, then to 900s
-        # when the suite again reached 600s on CI and failed a passing run. Still
-        # tight enough to catch a real hang.
-        run: go test -race -timeout 900s ./...
+      # The full race suite (Regression, tier 3) runs in the parallel go-race job
+      # below, split in two shards so it no longer serializes behind vet/sanity/docs.
 
       - name: Docs drift check (man pages, docs/cli.md, README CLI table)
         # cmd/gen-docs derives docs/man/*.1, docs/cli.md, and README.md's CLI
@@ -140,6 +133,69 @@ jobs:
             echo "Generated CLI docs are out of date - run 'make docs' and commit the result."
             exit 1
           fi
+
+  # Regression tier: the whole `go test -race ./...` suite, split into two parallel
+  # shards. Shard "a" is the explicit list below (the slowest packages, balanced by
+  # the per-package times in a CI job log: admin ~270s, proxy ~225s, store ~100s);
+  # shard "b" is every other package from `go list ./...`, i.e. the complement. So
+  # every package runs in exactly one shard by construction, and a new package lands
+  # in "b" automatically. The step fails if a name in shard "a" no longer exists
+  # (renamed or removed package), so a stale list can never silently shrink coverage.
+  go-race:
+    name: go-race-${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [a, b]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version: '1.26'
+          check-latest: true
+
+      - name: Stub UI embed dir
+        # Same reason as in go-checks: go:embed web/dist needs the dir at compile time.
+        run: |
+          mkdir -p internal/admin/web/dist/assets
+          touch internal/admin/web/dist/index.html
+
+      - name: Run Go Tests (race detector), shard ${{ matrix.shard }}
+        # -race catches concurrent map/mutex bugs (shared state in auth, router, admin).
+        # Timeout guards against hangs in integration tests. internal/admin alone already
+        # runs ~120s under -race (many NewServer-per-test integration tests), so 120s left
+        # no real margin - bumped to 300s, then to 600s once the package total
+        # reached ~300s on CI and the limit killed a passing run mid-test, then to 900s
+        # when the suite again reached 600s on CI and failed a passing run. Still
+        # tight enough to catch a real hang. Each shard is a fraction of the old
+        # single-job total, so 900s keeps at least the same margin.
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          mod=$(go list -m)
+          go list ./... | sort > all.txt
+          for p in internal/admin internal/proxy internal/store; do
+            echo "$mod/$p"
+          done | sort > shard-a.txt
+          if [ -n "$(comm -13 all.txt shard-a.txt)" ]; then
+            echo "Shard a names packages that no longer exist - update the list in ci.yml:"
+            comm -13 all.txt shard-a.txt
+            exit 1
+          fi
+          if [ "$SHARD" = a ]; then
+            comm -12 all.txt shard-a.txt > pkgs.txt
+          else
+            comm -23 all.txt shard-a.txt > pkgs.txt
+          fi
+          echo "Shard $SHARD packages ($(wc -l < pkgs.txt) of $(wc -l < all.txt)):"
+          cat pkgs.txt
+          go test -race -timeout 900s $(cat pkgs.txt)
 
   ui-build:
     runs-on: ubuntu-latest
@@ -233,7 +289,7 @@ jobs:
     # the binary boots and routes - this catches "compiles but doesn't run" before docker-main.
     # Acceptance bar: smoke must finish in "< 5 min" - a hard timeout keeps a stuck
     # compose stack from silently burning the 360-minute default instead of failing fast.
-    needs: [go-checks, ui-build, govulncheck]
+    needs: [go-checks, go-race, ui-build, govulncheck]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -262,7 +318,7 @@ jobs:
     # Stable releases keep :latest and :vX.Y.Z via goreleaser on v* tags.
     # Runs only after all check lanes are green, and only on pushes to main.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [go-checks, ui-build, govulncheck, smoke]
+    needs: [go-checks, go-race, ui-build, govulncheck, smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -297,3 +353,7 @@ jobs:
           # One multi-arch manifest: Linux amd64 + arm64 (covers Intel/AMD servers, Windows/Intel Mac Docker Desktop,
           # Apple Silicon Docker Desktop, Graviton/Ampere). Go cross-compiles on the runner, no QEMU.
           platforms: linux/amd64,linux/arm64
+          # GitHub Actions cache for the build layers (Go module download, UI deps) so a
+          # push that does not touch go.mod/package-lock skips those layers.
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
