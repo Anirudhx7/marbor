@@ -18,6 +18,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/Anirudhx7/marbor/internal/httpredirect"
 )
 
 // Exit codes: 0 ok, 1 user error, 2 server error, 3 the command worked but found
@@ -97,7 +99,7 @@ func NewClient(baseURL, token string) *Client {
 	return &Client{
 		BaseURL:    strings.TrimSuffix(baseURL, "/"),
 		Token:      token,
-		HTTPClient: &http.Client{Timeout: 10 * time.Second},
+		HTTPClient: &http.Client{Timeout: 10 * time.Second, CheckRedirect: httpredirect.SameHost(maxRedirectHops)},
 	}
 }
 
@@ -121,7 +123,7 @@ func (c *Client) Login(username, password string) error {
 
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
-		return serverErrorf("could not reach %s: %v", c.BaseURL, err)
+		return c.reachError(err)
 	}
 	defer resp.Body.Close()
 
@@ -177,13 +179,16 @@ func (c *Client) doRequest(method, path string, authed bool) (*http.Response, er
 
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
-		return nil, serverErrorf("could not reach %s: %v", c.BaseURL, err)
+		return nil, c.reachError(err)
 	}
 
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		defer resp.Body.Close()
 		return nil, authErrorf("%s%s", readErrorMessage(resp.Body), c.savedSessionHint())
+	case resp.StatusCode >= 300 && resp.StatusCode < 400:
+		defer resp.Body.Close()
+		return nil, c.redirectStatusError(resp)
 	case resp.StatusCode == http.StatusServiceUnavailable:
 		// GET /health returns 503 with a still-decodable body to signal a
 		// degraded (not down) marbor, not a hard failure - let the caller
@@ -240,13 +245,16 @@ func (c *Client) doRequestBodyWith(hc *http.Client, method, path string, body in
 
 	resp, err := hc.Do(req)
 	if err != nil {
-		return nil, serverErrorf("could not reach %s: %v", c.BaseURL, err)
+		return nil, c.reachError(err)
 	}
 
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		defer resp.Body.Close()
 		return nil, authErrorf("%s%s", readErrorMessage(resp.Body), c.savedSessionHint())
+	case resp.StatusCode >= 300 && resp.StatusCode < 400:
+		defer resp.Body.Close()
+		return nil, c.redirectStatusError(resp)
 	case resp.StatusCode == http.StatusUnprocessableEntity:
 		// 422 (e.g. "no control driver configured") is a user error, not a
 		// server error - the request reached the server fine, the operator
@@ -583,7 +591,7 @@ func (c *Client) DeleteNodeModel(node, model string) (*NodeDeleteModelResult, er
 
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
-		return nil, serverErrorf("could not reach %s: %v", c.BaseURL, err)
+		return nil, c.reachError(err)
 	}
 	defer resp.Body.Close()
 
@@ -2247,7 +2255,7 @@ func (c *Client) SetModelConfig(rawBody json.RawMessage) (json.RawMessage, error
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
-		return nil, serverErrorf("could not reach %s: %v", c.BaseURL, err)
+		return nil, c.reachError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
@@ -2885,7 +2893,7 @@ func (c *Client) ChangePassword(currentPassword, newPassword string) error {
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
-		return serverErrorf("could not reach %s: %v", c.BaseURL, err)
+		return c.reachError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
@@ -2911,7 +2919,7 @@ func (c *Client) SkipPasswordChange() error {
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
-		return serverErrorf("could not reach %s: %v", c.BaseURL, err)
+		return c.reachError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
@@ -3017,7 +3025,7 @@ func (c *Client) SetModelAlias(alias, target string) (ModelAlias, error) {
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
-		return ModelAlias{}, serverErrorf("could not reach %s: %v", c.BaseURL, err)
+		return ModelAlias{}, c.reachError(err)
 	}
 	defer resp.Body.Close()
 	switch {

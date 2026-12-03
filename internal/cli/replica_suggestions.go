@@ -92,7 +92,7 @@ func (c *Client) suggestionRequestBody(method, fingerprint, action string, paylo
 	}
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
-		return nil, "", serverErrorf("could not reach %s: %v", c.BaseURL, err)
+		return nil, "", c.reachError(err)
 	}
 	defer resp.Body.Close()
 	switch {
