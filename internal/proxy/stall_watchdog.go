@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -18,9 +17,12 @@ import (
 // It only observes: the timer never touches the response, never cancels the
 // request and never reroutes it, so the stream stays a stream.
 
-// stallWatch states. A watch ends in exactly one of done or stalled; the
-// compare-and-swap makes whichever happens first win, so a timer that fires
-// just after the request finished cannot report a stall for it.
+// stallWatch states. A watch starts running and moves once, by compare-and-swap,
+// to done (finish: the attempt ended, so nothing may be reported for it) or to
+// stalled (the deadline callback or the header-timeout path claimed it).
+// Whichever swap happens first wins and the other sees it lost, so a timer that
+// fires just after the request finished cannot report a stall for it, and one
+// request is never counted twice.
 const (
 	stallWatchRunning int32 = iota
 	stallWatchDone
@@ -30,9 +32,6 @@ const (
 type stallWatch struct {
 	state atomic.Int32
 	timer *time.Timer
-	// mu makes each decision (byte check plus move to stalled or done) one
-	// step, so no half-decided state is ever observable.
-	mu sync.Mutex
 	// byteSeen reports whether the response has produced any byte.
 	byteSeen func() bool
 }
@@ -64,31 +63,32 @@ func isHeaderTimeout(err error) bool {
 	return errors.As(err, &ne) && ne.Timeout() && !errors.Is(err, context.Canceled)
 }
 
-// startStallWatch arms the first-byte timer for one request attempt, or
-// returns nil when the attempt must not be judged: not a streaming request,
-// or a model that was not already warm on the node when the request was
-// dispatched (a cold load legitimately emits nothing for a long time). The
-// warm check was made by the caller before this call; the timer callback
-// never takes a router lock for it.
+// startStallWatch arms the first-byte timer for one request attempt and always
+// returns a live watch. Deciding whether an attempt may be judged at all (a
+// streaming request to a model already warm on the node, since a cold load
+// legitimately emits nothing for a long time) is the caller's job: it makes
+// that check before calling and simply does not start a watch otherwise. The
+// timer callback never takes a router lock.
 func (h *Handler) startStallWatch(ctx context.Context, rec *statusRecorder, node *router.NodeState, requestID string, deadline time.Duration) *stallWatch {
 	w := &stallWatch{byteSeen: rec.sawAnyByte}
-	w.arm(h, ctx, rec, node, requestID, deadline)
+	w.arm(h, ctx, node, requestID, deadline)
 	return w
 }
 
-// arm starts the timer. The callback decides under mu: a request that already
-// produced a byte, or was cancelled, is never stalled, and a finish() that
-// arrives meanwhile waits and then sees the final state.
-func (w *stallWatch) arm(h *Handler, ctx context.Context, rec *statusRecorder, node *router.NodeState, requestID string, deadline time.Duration) {
-	w.timer = time.AfterFunc(deadline, func() {
-		w.mu.Lock()
-		if ctx.Err() != nil || w.byteSeen() || !w.state.CompareAndSwap(stallWatchRunning, stallWatchStalled) {
-			w.mu.Unlock()
-			return
-		}
-		w.mu.Unlock()
-		h.router.RecordStall(node.Name, router.StallPhaseFirstByte, requestID)
-	})
+// arm starts the timer; its callback is fire.
+func (w *stallWatch) arm(h *Handler, ctx context.Context, node *router.NodeState, requestID string, deadline time.Duration) {
+	w.timer = time.AfterFunc(deadline, func() { w.fire(h, ctx, node, requestID) })
+}
+
+// fire is the deadline callback. A request that was cancelled or already
+// produced a byte is never stalled. Otherwise the compare-and-swap decides: if
+// finish or markStalled got there first it fails and nothing is recorded, so a
+// finish that lands between the checks above and the swap still wins.
+func (w *stallWatch) fire(h *Handler, ctx context.Context, node *router.NodeState, requestID string) {
+	if ctx.Err() != nil || w.byteSeen() || !w.state.CompareAndSwap(stallWatchRunning, stallWatchStalled) {
+		return
+	}
+	h.router.RecordStall(node.Name, router.StallPhaseFirstByte, requestID)
 }
 
 // markStalled ends the watch as stalled and reports whether this call did it.
@@ -99,8 +99,6 @@ func (w *stallWatch) markStalled() bool {
 		return false
 	}
 	w.timer.Stop()
-	w.mu.Lock()
-	defer w.mu.Unlock()
 	return w.state.CompareAndSwap(stallWatchRunning, stallWatchStalled)
 }
 
@@ -112,8 +110,6 @@ func (w *stallWatch) finish() bool {
 		return false
 	}
 	w.timer.Stop()
-	w.mu.Lock()
-	defer w.mu.Unlock()
 	return w.state.CompareAndSwap(stallWatchRunning, stallWatchDone)
 }
 

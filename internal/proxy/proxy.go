@@ -993,6 +993,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// the timer callback.
 		if isStreamingRequest(r.URL.Path, body) && h.router.ModelWarmOnNode(node, modelName) {
 			watch = h.startStallWatch(r.Context(), rec, node, requestID, h.stallDeadline(node))
+			// finish is idempotent: this deferred call only matters when
+			// serveAndRecoverAbort re-panics on something other than a stream
+			// abort, so the timer is stopped instead of left armed.
+			defer watch.finish()
 		}
 		attemptReq := r.WithContext(httptrace.WithClientTrace(r.Context(), &httptrace.ClientTrace{
 			GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },

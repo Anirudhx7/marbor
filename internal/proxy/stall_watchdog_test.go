@@ -282,18 +282,18 @@ func newTestWatchParts(t *testing.T) (*Handler, *router.NodeState, *statusRecord
 
 func TestStallWatch_LateCallbackAfterCompletionRecordsNothing(t *testing.T) {
 	h, node, rec := newTestWatchParts(t)
-	w := h.startStallWatch(context.Background(), rec, node, "req-1", 20*time.Millisecond)
-	// Completion wins the race, as when the request ends right at the deadline
-	// and Stop arrives too late to cancel an already-fired timer.
-	w.state.Store(stallWatchDone)
-	time.Sleep(300 * time.Millisecond)
+	w := h.startStallWatch(context.Background(), rec, node, "req-1", time.Hour)
+	// Completion wins, then the callback runs anyway, as when the request ends
+	// right at the deadline and Stop arrives too late to cancel a timer that
+	// already fired. fire is called directly so no sleep is involved.
+	if !w.finish() {
+		t.Fatal("finish before the deadline must report clean")
+	}
+	w.fire(h, context.Background(), node, "req-1")
 	if h.router.IsStalled("mock-node") {
 		t.Fatal("late timer callback must not record after completion")
 	}
-	node.RLock()
-	c := node.ConsecutiveStalls
-	node.RUnlock()
-	if c != 0 {
+	if c := stallsOn(node); c != 0 {
 		t.Fatalf("ConsecutiveStalls = %d, want 0", c)
 	}
 }
@@ -460,47 +460,59 @@ func TestStallWatch_RefusedConnectionIsNotAStall(t *testing.T) {
 	}
 }
 
-// The byte check and the move to stalled are one step, so a finish() that
-// arrives mid-decision waits and then sees a consistent result.
-func TestStallWatch_FinishDuringTimerDecisionIsConsistent(t *testing.T) {
-	for _, byteArrives := range []bool{false, true} {
-		h, node, rec := newTestWatchParts(t)
-		inside := make(chan struct{})
-		release := make(chan struct{})
-		w := &stallWatch{}
-		w.byteSeen = func() bool {
-			close(inside)
-			<-release
-			return byteArrives
-		}
-		w.arm(h, context.Background(), rec, node, "req-1", time.Millisecond)
-		<-inside
-		got := make(chan bool, 1)
-		go func() { got <- w.finish() }()
-		time.Sleep(50 * time.Millisecond) // finish is now waiting on the decision
-		close(release)
-		clean := <-got
-		stalls := 0
-		waitFor(t, func() bool { stalls = stallsOn(node); return stalls == boolToInt(!byteArrives) }, 5*time.Second)
-		if clean != byteArrives {
-			t.Fatalf("byteArrives=%v: finish clean=%v, want %v", byteArrives, clean, byteArrives)
-		}
-		if w.state.Load() == stallWatchRunning {
-			t.Fatalf("byteArrives=%v: watch left running", byteArrives)
-		}
+// The deadline callback checks for a byte, then claims the watch with one
+// compare-and-swap. A finish() landing between the check and the swap must
+// win: it reports clean and nothing is recorded. A swap that lands first must
+// win the other way: finish reports not clean and the stall is recorded. The
+// callback is held at the byte check by channels, so no ordering depends on a
+// sleep.
+func TestStallWatch_FinishBetweenByteCheckAndClaimWins(t *testing.T) {
+	h, node, _ := newTestWatchParts(t)
+	inside := make(chan struct{})
+	release := make(chan struct{})
+	w := &stallWatch{timer: time.NewTimer(time.Hour)}
+	w.byteSeen = func() bool {
+		close(inside)
+		<-release
+		return false // no byte: the callback goes on to claim the watch
+	}
+	fired := make(chan struct{})
+	go func() {
+		w.fire(h, context.Background(), node, "req-1")
+		close(fired)
+	}()
+	<-inside
+	if !w.finish() {
+		t.Fatal("finish ran after the byte check and before the claim, so it must report clean")
+	}
+	close(release)
+	<-fired
+	if c := stallsOn(node); c != 0 {
+		t.Fatalf("ConsecutiveStalls = %d, want 0: the callback lost the claim and must record nothing", c)
+	}
+	if got := w.state.Load(); got != stallWatchDone {
+		t.Fatalf("state = %d, want done", got)
 	}
 }
 
-func boolToInt(b bool) int {
-	if b {
-		return 1
+func TestStallWatch_ClaimBeforeFinishRecordsAndFinishIsNotClean(t *testing.T) {
+	h, node, _ := newTestWatchParts(t)
+	w := &stallWatch{timer: time.NewTimer(time.Hour), byteSeen: func() bool { return false }}
+	w.fire(h, context.Background(), node, "req-1")
+	if c := stallsOn(node); c != 1 {
+		t.Fatalf("ConsecutiveStalls = %d, want 1", c)
 	}
-	return 0
+	if w.finish() {
+		t.Fatal("finish after the callback claimed the watch must not report clean")
+	}
+	if w.markStalled() {
+		t.Fatal("a second claim on an already stalled watch must lose, so one request counts once")
+	}
 }
 
 // Two attempts: the first node refuses the dial (no stall, and not marked
 // connected), the second times out waiting for headers and is the only one
-// counted.
+// counted. The order is pinned by recording dials, not assumed from placement.
 func TestStallWatch_RetryDialFailureThenHeaderTimeoutCountsSecondNodeOnly(t *testing.T) {
 	dead := httptest.NewServer(http.NotFoundHandler())
 	deadURL := dead.URL
@@ -520,8 +532,29 @@ func TestStallWatch_RetryDialFailureThenHeaderTimeoutCountsSecondNodeOnly(t *tes
 	}
 	h := NewHandler(r, admin.NewServer(r, nil, config.Config{}), nil)
 	h.stallDeadlineFor = func(*router.NodeState, int) time.Duration { return time.Minute }
+	var mu sync.Mutex
+	var dialed []string
+	h.localTransportOnce.Do(func() {
+		h.localTransport = &http.Transport{
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				mu.Lock()
+				dialed = append(dialed, addr)
+				mu.Unlock()
+				return (&net.Dialer{}).DialContext(ctx, network, addr)
+			},
+			ResponseHeaderTimeout: r.UpstreamTimeout(),
+		}
+	})
 	rec := newStreamRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("POST", "/api/generate", strings.NewReader(genBody)))
+	mu.Lock()
+	order := append([]string(nil), dialed...)
+	mu.Unlock()
+	deadAddr := strings.TrimPrefix(deadURL, "http://")
+	hungAddr := strings.TrimPrefix(hung.URL, "http://")
+	if len(order) != 2 || order[0] != deadAddr || order[1] != hungAddr {
+		t.Fatalf("dial order = %v, want [%s %s]: the refused node must be tried first", order, deadAddr, hungAddr)
+	}
 	counts := map[string]int{}
 	for _, n := range r.Nodes() {
 		counts[n.Name] = stallsOn(n)
@@ -529,18 +562,23 @@ func TestStallWatch_RetryDialFailureThenHeaderTimeoutCountsSecondNodeOnly(t *tes
 	if counts["dead-node"] != 0 {
 		t.Fatalf("dead node stalls = %d, want 0 (dial failure)", counts["dead-node"])
 	}
-	// Whichever node was tried first, a node that timed out after connecting
-	// is counted and a refused one never is.
 	if counts["hung-node"] != 1 {
 		t.Fatalf("hung node stalls = %d, want 1 (counts=%v)", counts["hung-node"], counts)
 	}
 }
 
 // A header timeout on a reused (kept-alive) connection still counts: the
-// connection exists, so the silence is the node's.
+// connection exists, so the silence is the node's. The test proves reuse by
+// checking the server saw both requests on one client address and that the
+// transport dialed once.
 func TestStallWatch_HeaderTimeoutOnReusedConnectionCounts(t *testing.T) {
 	var hits atomic.Int32
+	var mu sync.Mutex
+	var remotes []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		remotes = append(remotes, r.RemoteAddr)
+		mu.Unlock()
 		if hits.Add(1) == 1 {
 			io.WriteString(w, stallChunk+stallDone)
 			return
@@ -552,11 +590,31 @@ func TestStallWatch_HeaderTimeoutOnReusedConnectionCounts(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	e := newStallEnv(t, srv.URL, true, time.Minute, 100)
+	var dials atomic.Int32
+	e.h.localTransportOnce.Do(func() {
+		e.h.localTransport = &http.Transport{
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				dials.Add(1)
+				return (&net.Dialer{}).DialContext(ctx, network, addr)
+			},
+			ResponseHeaderTimeout: e.h.router.UpstreamTimeout(),
+			MaxIdleConnsPerHost:   1,
+		}
+	})
 	e.post("/api/generate", genBody) // opens and parks a keep-alive connection
 	if c := e.stallCount(); c != 0 {
 		t.Fatalf("clean first request stalls = %d, want 0", c)
 	}
 	e.post("/api/generate", genBody) // reuses it, then times out on headers
+	mu.Lock()
+	got := append([]string(nil), remotes...)
+	mu.Unlock()
+	if len(got) != 2 || got[0] != got[1] {
+		t.Fatalf("server saw client addresses %v, want the same address twice (connection reused)", got)
+	}
+	if n := dials.Load(); n != 1 {
+		t.Fatalf("transport dialed %d times, want 1 (second request must reuse the connection)", n)
+	}
 	if c := e.stallCount(); c != 1 {
 		t.Fatalf("stall count = %d, want 1 for a timeout on a reused connection", c)
 	}
