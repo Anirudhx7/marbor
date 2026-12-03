@@ -158,11 +158,27 @@ test('dark: red-400 text on the destructive 15% tint is at least 4.5:1', () => {
 
 test('the worker status dot is muted, not a health color, in every dot map', () => {
   const dot = read('components/StatusDot.tsx');
-  assert.match(dot, /worker: 'bg-muted-foreground'/);
-  assert.match(dot, /worker: 'shadow-\[[^\]]*--muted-foreground[^\]]*\]'/);
-  assert.match(dot, /worker: 'Worker'/);
+  const mapBlock = (name) => {
+    const start = dot.indexOf(`const ${name}`);
+    assert.ok(start >= 0, `${name} map not found`);
+    return dot.slice(start, dot.indexOf('};', start));
+  };
+  const color = mapBlock('statusColors');
+  const halo = mapBlock('haloColors');
+  const label = mapBlock('statusLabels');
+  for (const key of ['worker', 'unknown']) {
+    assert.match(color, new RegExp(`${key}: 'bg-muted-foreground'`), `${key} color`);
+    assert.match(halo, new RegExp(String.raw`${key}: 'shadow-\[[^\]]*--muted-foreground[^\]]*\]'`), `${key} halo`);
+  }
+  assert.match(label, /worker: 'Worker'/);
+  assert.match(label, /unknown: 'Unknown'/);
+  const gn = read('pages/GPUNodes.tsx')
+  const hs = gn.indexOf('const healthColor')
+  const he = gn.indexOf('}[dotStatus]', hs)
+  assert.ok(hs >= 0 && he > hs, 'healthColor map anchors found')
+  assert.match(gn.slice(hs, he), /unknown: 'text-muted-foreground'/, 'GPUNodes healthColor mutes unknown')
   assert.match(dot, /\{\.\.\.\(accessibleName \? \{ role: 'img', 'aria-label': accessibleName \} : \{\}\)\}/, 'role=img is tied to aria-label');
-  assert.match(dot, /accessibleName = title \?\? \(status === 'worker' \? statusLabels\.worker : undefined\)/, 'only a titled or worker dot is named');
+  assert.match(dot, /accessibleName = title \?\? \(status === 'worker' \|\| status === 'unknown' \? statusLabels\[status\] : undefined\)/, 'only a titled, worker or unknown dot is named');
   assert.doesNotMatch(dot, /aria-label=\{title \?\? statusLabels\[status\]\}/, 'a dot with no title and no worker status must not be named');
   assert.match(read('lib/fleetHealth.ts'), /WORKER_DOT_TITLE = '[^']*probe failing[^']*'/);
 });

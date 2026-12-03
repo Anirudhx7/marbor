@@ -41,3 +41,20 @@ test('confirmedChip keeps a real degraded member and treats an all-workers group
   assert.equal(confirmedChip({ resolved: true, nodes: [{ name: 'h', health: 'degraded' }, worker] }).label, 'Degraded');
   assert.equal(confirmedChip({ resolved: true, nodes: [worker] }).label, 'Healthy');
 });
+
+test('confirmedChip never calls an unprobed member Healthy, and never hides a worse one', () => {
+  const head = { name: 'h', health: 'healthy' };
+  const unknown = { name: 'u', health: 'unknown' };
+  assert.equal(confirmedChip({ resolved: true, nodes: [head, unknown] }).label, 'Unknown');
+  assert.equal(confirmedChip({ resolved: true, nodes: [head, unknown] }).tone, 'muted');
+  assert.equal(confirmedChip({ resolved: true, nodes: [{ ...head, health: 'degraded' }, unknown] }).label, 'Degraded');
+  assert.equal(confirmedChip({ resolved: true, nodes: [{ ...head, health: 'down' }, unknown] }).label, 'Down');
+  assert.equal(confirmedChip({ resolved: true, nodes: [head, { ...unknown, headlessWorker: true }] }).label, 'Healthy');
+});
+
+test('confirmedChip shows Unknown, muted, when the only non-worker member is unknown', () => {
+  const worker = { name: 'w', health: 'down', headlessWorker: true };
+  const chip = confirmedChip({ resolved: true, nodes: [{ name: 'u', health: 'unknown' }, worker] });
+  assert.equal(chip.label, 'Unknown');
+  assert.equal(chip.tone, 'muted');
+});

@@ -31,6 +31,8 @@ export interface FleetHealth {
 // server keeps the draining, agent and pressure signals on such a worker, so
 // draining, stale agents and VRAM pressure are counted over every node: muting
 // a failing probe must never hide a drain, a silent agent or a full GPU.
+// An unknown (not yet probed) node counts in total but in no health chip, so
+// healthy + degraded + down can add up to less than total.
 export function computeFleetHealth(nodes: GPUNode[]): FleetHealth {
   const counted = nodes.filter(n => !n.headlessWorker);
   const workerNodes = nodes.filter(n => !!n.headlessWorker);
@@ -73,9 +75,10 @@ export const WORKER_DOT_TITLE = 'Worker host: probe failing is expected for a he
 
 // nodeDotTitle is the dot's tooltip and accessible name. A draining worker keeps
 // both facts; an undefined result lets the dot fall back to its own label.
-export function nodeDotTitle(n: Pick<GPUNode, 'draining' | 'headlessWorker'>): string | undefined {
+export function nodeDotTitle(n: Pick<GPUNode, 'draining' | 'headlessWorker' | 'health'>): string | undefined {
   if (n.draining && n.headlessWorker) return `Draining. ${WORKER_DOT_TITLE}`;
   if (n.headlessWorker) return WORKER_DOT_TITLE;
+  if (n.draining && n.health === 'unknown') return 'Draining. Unknown health.';
   return n.draining ? 'Draining' : undefined;
 }
 
@@ -83,4 +86,24 @@ export function nodeDotTitle(n: Pick<GPUNode, 'draining' | 'headlessWorker'>): s
 // confirmed replica member that is not the head and whose probe is failing.
 export function isDemoHeadlessWorker(isHead: boolean, health: GPUNode['health']): boolean {
   return !isHead && health === 'down';
+}
+
+// isProbedUp is true for a node whose probe answers (healthy or degraded). An
+// unknown (not yet probed) node is not up, and neither is a down one.
+export function isProbedUp(n: Pick<GPUNode, 'health'>): boolean {
+  return n.health === 'healthy' || n.health === 'degraded';
+}
+
+export type NodeStateMap = Record<string, { health: GPUNode['health']; draining: boolean }>;
+
+// One place for the residency dot: a draining node is amber "Draining" (the
+// GPU nodes page and dashboard say the same), never red "Down" just because
+// it is not taking new traffic. Falls back to the catalog's healthy flag when
+// the node list has not loaded.
+export function residencyDot(nodeStates: NodeStateMap, node: { name: string; healthy: boolean }): { status: GPUNode['health']; title: string } {
+  const st = nodeStates[node.name];
+  if (!st) return node.healthy ? { status: 'healthy', title: 'Healthy' } : { status: 'down', title: 'Down' };
+  if (st.draining) return { status: 'degraded', title: st.health === 'unknown' ? 'Draining. Unknown health.' : 'Draining' };
+  if (st.health === 'unknown') return { status: 'unknown', title: 'Unknown' };
+  return { status: st.health, title: st.health === 'healthy' ? 'Healthy' : st.health === 'degraded' ? 'Degraded' : 'Down' };
 }

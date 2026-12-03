@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { residencyDot, type NodeStateMap } from '../lib/fleetHealth';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { Package, Download, Settings2, Trash2, AlertTriangle, Layers, Flame, Copy, CheckCircle2, ArrowUpRight } from 'lucide-react';
 import { StatusDot } from '../components/StatusDot';
@@ -195,19 +196,6 @@ interface DeleteGuardInfo {
   role: 'standalone' | 'head' | 'worker' | 'unresolved';
   head?: string;
   members?: string[];
-}
-
-type NodeStateMap = Record<string, { health: 'healthy' | 'degraded' | 'down'; draining: boolean }>;
-
-// One place for the residency dot: a draining node is amber "Draining" (the
-// GPU nodes page and dashboard say the same), never red "Down" just because
-// it is not taking new traffic. Falls back to the catalog's healthy flag when
-// the node list has not loaded.
-function residencyDot(nodeStates: NodeStateMap, node: { name: string; healthy: boolean }): { status: 'healthy' | 'degraded' | 'down'; title: string } {
-  const st = nodeStates[node.name];
-  if (!st) return node.healthy ? { status: 'healthy', title: 'Healthy' } : { status: 'down', title: 'Down' };
-  if (st.draining) return { status: 'degraded', title: 'Draining' };
-  return { status: st.health, title: st.health === 'healthy' ? 'Healthy' : st.health === 'degraded' ? 'Degraded' : 'Down' };
 }
 
 // Same display names the GPU nodes page uses.
@@ -674,7 +662,7 @@ export function Models() {
         const list = demoMode ? mockGPUNodes : await fetchNodes();
         if (!active || currentAppPath() !== '/models') return;
         setRuntimeByNode(Object.fromEntries((list || []).map((n) => [n.name, n.runtime])));
-        setNodeStates(Object.fromEntries((list || []).map((n) => [n.name, { health: n.health as 'healthy' | 'degraded' | 'down', draining: !!n.draining }])));
+        setNodeStates(Object.fromEntries((list || []).map((n) => [n.name, { health: n.health, draining: !!n.draining }])));
         setReplicaByNode(Object.fromEntries(
           (list || [])
             .filter((n) => (n.schedulingRole === 'head' || n.schedulingRole === 'worker') && n.replicaHead)

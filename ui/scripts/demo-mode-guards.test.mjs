@@ -212,4 +212,58 @@ test('a node added in the demo carries no invented temperature or health history
   // Unknown stays unknown: null and an empty history, rendered as N/A and "no data yet".
   assert.match(demoBranch, /temperature:\s*null,/, 'demo node temperature must be null')
   assert.match(demoBranch, /healthHistory:\s*\[\],/, 'demo node health history must be empty')
+  // Not probed yet: health unknown, no invented zero or healthy.
+  assert.match(demoBranch, /health:\s*'unknown',/, 'demo node health must be unknown')
+  assert.match(demoBranch, /uptime:\s*'-',/, 'demo node uptime must be a dash')
+  assert.match(demoBranch, /powerDrawW:\s*null,/, 'demo node power draw must be null')
+  assert.doesNotMatch(demoBranch, /cpuPercent:/, 'demo node must not invent a CPU figure')
+})
+
+test('enabling an agent in the demo stamps no invented fan, RAM or disk figures', () => {
+  const body = handler(gpuNodes, 'handleEnableAgent')
+  const start = body.indexOf('agentPresent: true')
+  assert.ok(start >= 0, 'demo enable-agent branch not found')
+  const end = body.indexOf('}))', start)
+  assert.ok(end > start, 'demo enable-agent object literal end not found')
+  const demoBranch = body.slice(start, end)
+  for (const field of ['fanPercent', 'ramUsedMB', 'diskFreeGB']) {
+    assert.ok(!demoBranch.includes(`${field}:`), `${field} must not be invented`)
+  }
+})
+
+test('mock data has no random values', () => {
+  assert.doesNotMatch(read('src/lib/mockData.ts'), /\brandom\b|getRandomValues|randomUUID/)
+})
+
+// Evaluates the demo series helpers straight from mockData.ts source.
+function seriesHelpers() {
+  const src = readFileSync(resolve(here, '..', 'src/lib/mockData.ts'), 'utf8').replace(/\r\n/g, '\n')
+  const parts = src.match(/^const STEADY_PATTERN = .*;$|^function (?:steadySeries|upDownSeries)\([\s\S]*?^}$/gm)
+  assert.equal(parts?.length, 3, 'series helpers not found')
+  const js = parts.join('\n').replace(/\(base: number, swing: number\): number\[\]/, '(base, swing)').replace(/\(\): number\[\]/, '()')
+  return new Function(`${js}\nreturn { steadySeries, upDownSeries }`)()
+}
+
+test('steadySeries is fixed, bounded and ends mid-range', () => {
+  const { steadySeries } = seriesHelpers()
+  const a = steadySeries(90, 10)
+  assert.equal(a.length, 60)
+  assert.equal(a[59], 95)
+  assert.ok(Math.max(...a) <= 90 + 10)
+  assert.ok(Math.min(...a) >= 90)
+  assert.deepEqual(a, steadySeries(90, 10))
+  const b = steadySeries(40, 20)
+  assert.equal(b[59], 50)
+  assert.ok(Math.max(...b) <= 60)
+  assert.ok(Math.min(...b) >= 40)
+})
+
+test('upDownSeries is fixed: 12 ones, 48 zeros, ends on 1', () => {
+  const { upDownSeries } = seriesHelpers()
+  const a = upDownSeries()
+  assert.equal(a.length, 60)
+  assert.equal(a.filter(v => v === 1).length, 12)
+  assert.equal(a.filter(v => v === 0).length, 48)
+  assert.equal(a[59], 1)
+  assert.deepEqual(a, upDownSeries())
 })

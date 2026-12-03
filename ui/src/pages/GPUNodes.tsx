@@ -402,6 +402,7 @@ function NodeCard({ node, pinnedModels, replicaWorkers, onRemove, onDrain, onUnd
     degraded: 'text-amber-700 dark:text-amber-400',
     down: 'text-destructive',
     worker: 'text-muted-foreground',
+    unknown: 'text-muted-foreground',
   }[dotStatus];
 
   // Status pills, worst news first - a troubled node can carry half a dozen
@@ -1400,9 +1401,6 @@ export function GPUNodes() {
                 ...n,
                 agentPresent: true,
                 agentVersion: '0.25.0',
-                fanPercent: 55,
-                ramUsedMB: Math.round(20 * 1024),
-                diskFreeGB: 500,
                 agentCapabilities: ['telemetry'],
                 agentPlatform: 'linux',
                 agentArchitecture: 'amd64',
@@ -1838,14 +1836,14 @@ export function GPUNodes() {
         vramUsedMB: 0,
         vramSource: 'declared',
         runtime: newNode.runtime === 'auto' ? 'ollama' : newNode.runtime,
-        powerDrawW: 0,
-        cpuPercent: 0,
+        // Not probed yet: unknown and dashes, never a made-up zero or healthy.
+        powerDrawW: null,
         temperature: null,
-        health: 'healthy',
+        health: 'unknown',
         draining: false,
         drainedGraceSeconds: 0,
         activeConns: 0,
-        uptime: '0m',
+        uptime: '-',
         loadedModels: [],
         healthHistory: [],
         signals: [],
