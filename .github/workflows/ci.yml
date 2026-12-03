@@ -135,8 +135,8 @@ jobs:
           fi
 
   # Regression tier: the whole `go test -race ./...` suite, split into two parallel
-  # shards. Shard "a" is the explicit list below (the slowest packages, balanced by
-  # the per-package times in a CI job log: admin ~270s, proxy ~225s, store ~100s);
+  # shards. Shard "a" is internal/admin alone (the slowest package, ~270s under -race; the
+  # next is proxy at ~225s, and packages in one job already run in parallel, so admin is the floor);
   # shard "b" is every other package from `go list ./...`, i.e. the complement. So
   # every package runs in exactly one shard by construction, and a new package lands
   # in "b" automatically. The step fails if a name in shard "a" no longer exists
@@ -180,7 +180,7 @@ jobs:
           set -euo pipefail
           mod=$(go list -m)
           go list ./... | sort > all.txt
-          for p in internal/admin internal/proxy internal/store; do
+          for p in internal/admin; do
             echo "$mod/$p"
           done | sort > shard-a.txt
           if [ -n "$(comm -13 all.txt shard-a.txt)" ]; then
