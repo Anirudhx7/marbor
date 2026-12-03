@@ -619,19 +619,39 @@ type NodeModelEntry struct {
 // the per-node local inventory (as opposed to Models(), the fleet-wide
 // summary).
 func (c *Client) NodeModels(node string) ([]NodeModelEntry, error) {
-	resp, err := c.doRequest(http.MethodGet, "/admin/nodes/"+urlPathEscape(node)+"/models", true)
+	models, _, err := c.NodeModelsRaw(node)
+	return models, err
+}
+
+// NodeModelsRaw is NodeModels that also returns the response body as
+// received, which is what --json prints.
+func (c *Client) NodeModelsRaw(node string) ([]NodeModelEntry, json.RawMessage, error) {
+	body, err := c.getRaw("/admin/nodes/"+urlPathEscape(node)+"/models", "node models")
+	if err != nil {
+		return nil, nil, err
+	}
+	var out struct {
+		Models []NodeModelEntry `json:"models"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, nil, serverErrorf("could not parse node models response: %v", err)
+	}
+	return out.Models, body, nil
+}
+
+// getRaw GETs a session-authed admin path and returns the response body
+// untouched. what names the response in the read-error message.
+func (c *Client) getRaw(path, what string) (json.RawMessage, error) {
+	resp, err := c.doRequest(http.MethodGet, path, true)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
-
-	var out struct {
-		Models []NodeModelEntry `json:"models"`
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, serverErrorf("could not read %s response: %v", what, err)
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return nil, serverErrorf("could not parse node models response: %v", err)
-	}
-	return out.Models, nil
+	return body, nil
 }
 
 // UnloadModel calls POST /admin/nodes/{name}/unload - evicts a model from a
@@ -1457,17 +1477,23 @@ type ModelsResp struct {
 
 // Models calls GET /admin/v1/models (session-authed).
 func (c *Client) Models() (*ModelsResp, error) {
-	resp, err := c.doRequest(http.MethodGet, "/admin/v1/models", true)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
+	models, _, err := c.ModelsRaw()
+	return models, err
+}
 
-	var out ModelsResp
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return nil, serverErrorf("could not parse /admin/v1/models response: %v", err)
+// ModelsRaw is Models that also returns the response body as received, which
+// is what --json prints so fields this package does not mirror still reach
+// scripts.
+func (c *Client) ModelsRaw() (*ModelsResp, json.RawMessage, error) {
+	body, err := c.getRaw("/admin/v1/models", "/admin/v1/models")
+	if err != nil {
+		return nil, nil, err
 	}
-	return &out, nil
+	var out ModelsResp
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, nil, serverErrorf("could not parse /admin/v1/models response: %v", err)
+	}
+	return &out, body, nil
 }
 
 // SystemAuditEntry mirrors the JSON returned by GET /admin/system-audit.
@@ -1560,21 +1586,27 @@ type PredictiveDecision struct {
 
 // PredictiveDecisions calls GET /admin/predictive/decisions.
 func (c *Client) PredictiveDecisions() ([]PredictiveDecision, error) {
-	resp, err := c.doRequest(http.MethodGet, "/admin/predictive/decisions", true)
+	decisions, _, err := c.PredictiveDecisionsRaw()
+	return decisions, err
+}
+
+// PredictiveDecisionsRaw is PredictiveDecisions that also returns the
+// response body as received, which is what --json prints.
+func (c *Client) PredictiveDecisionsRaw() ([]PredictiveDecision, json.RawMessage, error) {
+	body, err := c.getRaw("/admin/predictive/decisions", "predictive decisions")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	defer resp.Body.Close()
 	var wrapper struct {
 		Decisions []PredictiveDecision `json:"decisions"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&wrapper); err != nil {
-		return nil, serverErrorf("could not parse predictive decisions response: %v", err)
+	if err := json.Unmarshal(body, &wrapper); err != nil {
+		return nil, nil, serverErrorf("could not parse predictive decisions response: %v", err)
 	}
 	if wrapper.Decisions == nil {
-		return []PredictiveDecision{}, nil
+		return []PredictiveDecision{}, body, nil
 	}
-	return wrapper.Decisions, nil
+	return wrapper.Decisions, body, nil
 }
 
 // PrefixLocalityStats mirrors the shape returned by GET /admin/prefix-locality/stats.
@@ -1588,11 +1620,17 @@ type PrefixLocalityStats struct {
 
 // PrefixLocalityStats calls GET /admin/prefix-locality/stats.
 func (c *Client) PrefixLocalityStats() (*PrefixLocalityStats, error) {
-	resp, err := c.doRequest(http.MethodGet, "/admin/prefix-locality/stats", true)
+	stats, _, err := c.PrefixLocalityStatsRaw()
+	return stats, err
+}
+
+// PrefixLocalityStatsRaw is PrefixLocalityStats that also returns the
+// response body as received, which is what --json prints.
+func (c *Client) PrefixLocalityStatsRaw() (*PrefixLocalityStats, json.RawMessage, error) {
+	body, err := c.getRaw("/admin/prefix-locality/stats", "prefix-locality stats")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	defer resp.Body.Close()
 	// Pointer fields so a body missing the counters is an error, not a
 	// fabricated all-zero reading.
 	var wire struct {
@@ -1601,11 +1639,11 @@ func (c *Client) PrefixLocalityStats() (*PrefixLocalityStats, error) {
 		Misses  *uint64  `json:"misses"`
 		HitRate *float64 `json:"hit_rate"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&wire); err != nil {
-		return nil, serverErrorf("could not parse prefix-locality stats response: %v", err)
+	if err := json.Unmarshal(body, &wire); err != nil {
+		return nil, nil, serverErrorf("could not parse prefix-locality stats response: %v", err)
 	}
 	if wire.Enabled == nil || wire.Hits == nil || wire.Misses == nil {
-		return nil, serverErrorf("prefix-locality stats response is missing enabled, hits or misses")
+		return nil, nil, serverErrorf("prefix-locality stats response is missing enabled, hits or misses")
 	}
 	stats := PrefixLocalityStats{Enabled: *wire.Enabled, Hits: *wire.Hits, Misses: *wire.Misses}
 	if wire.HitRate != nil {
@@ -1615,7 +1653,7 @@ func (c *Client) PrefixLocalityStats() (*PrefixLocalityStats, error) {
 		// rate from them rather than showing a made-up 0%.
 		stats.HitRate = float64(stats.Hits) / float64(total)
 	}
-	return &stats, nil
+	return &stats, body, nil
 }
 
 // RequestEntry mirrors handleRequests' response entry shape (GET
@@ -2078,16 +2116,22 @@ type CloudProviderRequest struct {
 
 // CloudProviders calls GET /admin/cloud/providers.
 func (c *Client) CloudProviders() ([]CloudProvider, error) {
-	resp, err := c.doRequest(http.MethodGet, "/admin/cloud/providers", true)
+	providers, _, err := c.CloudProvidersRaw()
+	return providers, err
+}
+
+// CloudProvidersRaw is CloudProviders that also returns the response body as
+// received, which is what --json prints.
+func (c *Client) CloudProvidersRaw() ([]CloudProvider, json.RawMessage, error) {
+	body, err := c.getRaw("/admin/cloud/providers", "cloud providers")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	defer resp.Body.Close()
 	var out []CloudProvider
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return nil, serverErrorf("could not parse cloud providers response: %v", err)
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, nil, serverErrorf("could not parse cloud providers response: %v", err)
 	}
-	return out, nil
+	return out, body, nil
 }
 
 // AddCloudProvider calls POST /admin/cloud/providers.
@@ -2661,16 +2705,22 @@ type PullJobSnapshot struct {
 // client-side rather than following the separate SSE progress stream, per
 // the "one CLI command is exactly one Admin API request" contract.
 func (c *Client) ActivePulls() ([]PullJobSnapshot, error) {
-	resp, err := c.doRequest(http.MethodGet, "/admin/pulls", true)
+	pulls, _, err := c.ActivePullsRaw()
+	return pulls, err
+}
+
+// ActivePullsRaw is ActivePulls that also returns the response body as
+// received, which is what --json prints.
+func (c *Client) ActivePullsRaw() ([]PullJobSnapshot, json.RawMessage, error) {
+	body, err := c.getRaw("/admin/pulls", "active pulls")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	defer resp.Body.Close()
 	var out []PullJobSnapshot
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return nil, serverErrorf("could not parse active pulls response: %v", err)
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, nil, serverErrorf("could not parse active pulls response: %v", err)
 	}
-	return out, nil
+	return out, body, nil
 }
 
 // CancelPull calls DELETE /admin/nodes/{name}/pull?model=X - cancels an
@@ -2986,16 +3036,22 @@ type ModelAlias struct {
 
 // ListModelAliases calls GET /admin/model-aliases.
 func (c *Client) ListModelAliases() ([]ModelAlias, error) {
-	resp, err := c.doRequest(http.MethodGet, "/admin/model-aliases", true)
+	aliases, _, err := c.ListModelAliasesRaw()
+	return aliases, err
+}
+
+// ListModelAliasesRaw is ListModelAliases that also returns the response body
+// as received, which is what --json prints.
+func (c *Client) ListModelAliasesRaw() ([]ModelAlias, json.RawMessage, error) {
+	body, err := c.getRaw("/admin/model-aliases", "model aliases")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	defer resp.Body.Close()
 	var out []ModelAlias
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return nil, serverErrorf("could not decode model aliases response: %v", err)
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, nil, serverErrorf("could not decode model aliases response: %v", err)
 	}
-	return out, nil
+	return out, body, nil
 }
 
 // SetModelAlias calls PUT /admin/model-aliases with {alias, target}. A 400

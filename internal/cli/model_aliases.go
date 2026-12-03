@@ -33,11 +33,11 @@ func runModelsAliasList(flags *globalFlags, stdout, stderr io.Writer) int {
 	if err != nil {
 		return reportError(err, stderr)
 	}
-	aliases, err := client.ListModelAliases()
+	aliases, raw, err := client.ListModelAliasesRaw()
 	if err != nil {
 		return reportError(err, stderr)
 	}
-	if handled, code := emitJSON(stdout, stderr, flags.jsonOutput, aliases); handled {
+	if handled, code := emitRawJSON(stdout, stderr, flags.jsonOutput, raw); handled {
 		return code
 	}
 	if len(aliases) == 0 {
