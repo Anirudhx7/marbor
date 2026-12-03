@@ -120,7 +120,7 @@ jobs:
         run: bash scripts/sanity.sh
 
       # The full race suite (Regression, tier 3) runs in the parallel go-race job
-      # below, split in two shards so it no longer serializes behind vet/sanity/docs.
+      # below, split in three shards so it no longer serializes behind vet/sanity/docs.
 
       - name: Docs drift check (man pages, docs/cli.md, README CLI table)
         # cmd/gen-docs derives docs/man/*.1, docs/cli.md, and README.md's CLI
@@ -134,13 +134,14 @@ jobs:
             exit 1
           fi
 
-  # Regression tier: the whole `go test -race ./...` suite, split into two parallel
-  # shards. Shard "a" is internal/admin alone (the slowest package, ~270s under -race; the
-  # next is proxy at ~225s, and packages in one job already run in parallel, so admin is the floor);
-  # shard "b" is every other package from `go list ./...`, i.e. the complement. So
-  # every package runs in exactly one shard by construction, and a new package lands
-  # in "b" automatically. The step fails if a name in shard "a" no longer exists
-  # (renamed or removed package), so a stale list can never silently shrink coverage.
+  # Regression tier: the whole `go test -race ./...` suite, split into three parallel
+  # shards. Packages inside one job already run in parallel, so the slowest single
+  # package is the floor; the two slowest get a shard each: "a" is internal/admin
+  # (~270s under -race) and "b" is internal/proxy (~225s). Shard "c" is every other
+  # package from `go list ./...`, i.e. the complement of a and b, so every package
+  # runs in exactly one shard by construction and a new package lands in "c"
+  # automatically. The step fails if a or b names a package that no longer exists
+  # (renamed or removed), so a stale list can never silently shrink coverage.
   go-race:
     name: go-race-${{ matrix.shard }}
     runs-on: ubuntu-latest
@@ -148,7 +149,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [a, b]
+        shard: [a, b, c]
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -180,19 +181,19 @@ jobs:
           set -euo pipefail
           mod=$(go list -m)
           go list ./... | sort > all.txt
-          for p in internal/admin; do
-            echo "$mod/$p"
-          done | sort > shard-a.txt
-          if [ -n "$(comm -13 all.txt shard-a.txt)" ]; then
-            echo "Shard a names packages that no longer exist - update the list in ci.yml:"
-            comm -13 all.txt shard-a.txt
+          # The heavy packages, one per dedicated shard (keep in step with the matrix).
+          printf '%s\n' "$mod/internal/admin" "$mod/internal/proxy" | sort > heavy.txt
+          if [ -n "$(comm -13 all.txt heavy.txt)" ]; then
+            echo "Heavy list names packages that no longer exist - update ci.yml:"
+            comm -13 all.txt heavy.txt
             exit 1
           fi
-          if [ "$SHARD" = a ]; then
-            comm -12 all.txt shard-a.txt > pkgs.txt
-          else
-            comm -23 all.txt shard-a.txt > pkgs.txt
-          fi
+          case "$SHARD" in
+            a) echo "$mod/internal/admin" > pkgs.txt ;;
+            b) echo "$mod/internal/proxy" > pkgs.txt ;;
+            c) comm -23 all.txt heavy.txt > pkgs.txt ;;
+            *) echo "unknown shard $SHARD"; exit 1 ;;
+          esac
           echo "Shard $SHARD packages ($(wc -l < pkgs.txt) of $(wc -l < all.txt)):"
           cat pkgs.txt
           go test -race -timeout 900s $(cat pkgs.txt)

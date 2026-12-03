@@ -17,7 +17,7 @@
 #   Sanity     - this script (gate.sh step 4/7, ci.yml's go-checks job, right
 #                before the full test run)
 #   Regression - `go test -race ./...`, unchanged (gate.sh step 5/7, ci.yml's
-#                go-race job, two parallel shards)
+#                go-race job, three parallel shards)
 #
 # Base ref: GATE_SANITY_BASE env var if set (CI passes the PR base SHA for
 # pull_request events, or the pre-push commit SHA for push events); otherwise
