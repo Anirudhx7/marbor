@@ -121,3 +121,17 @@ test('an unprobed node counts in the total but in no health chip', () => {
   assert.equal(f.downNodes.length, 0);
   assert.equal(nodeDotStatus({ health: 'unknown' }), 'unknown');
 });
+
+test('a draining node with unknown health keeps both facts in its title', () => {
+  assert.equal(nodeDotTitle({ draining: true, health: 'unknown' }), 'Draining. Unknown health.');
+  assert.equal(nodeDotTitle({ draining: false, health: 'unknown' }), undefined);
+  assert.equal(nodeDotTitle({ draining: true, health: 'healthy' }), 'Draining');
+});
+
+test('an all-unknown fleet has a total but no health chips', () => {
+  const f = computeFleetHealth([node('u', [], { health: 'unknown' })]);
+  assert.equal(f.total, 1);
+  assert.equal(f.healthy, 0);
+  assert.equal(f.degraded, 0);
+  assert.equal(f.downNodes.length, 0);
+});

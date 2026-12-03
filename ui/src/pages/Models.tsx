@@ -197,16 +197,17 @@ interface DeleteGuardInfo {
   members?: string[];
 }
 
-type NodeStateMap = Record<string, { health: 'healthy' | 'degraded' | 'down'; draining: boolean }>;
+type NodeStateMap = Record<string, { health: GPUNode['health']; draining: boolean }>;
 
 // One place for the residency dot: a draining node is amber "Draining" (the
 // GPU nodes page and dashboard say the same), never red "Down" just because
 // it is not taking new traffic. Falls back to the catalog's healthy flag when
 // the node list has not loaded.
-function residencyDot(nodeStates: NodeStateMap, node: { name: string; healthy: boolean }): { status: 'healthy' | 'degraded' | 'down'; title: string } {
+function residencyDot(nodeStates: NodeStateMap, node: { name: string; healthy: boolean }): { status: GPUNode['health']; title: string } {
   const st = nodeStates[node.name];
   if (!st) return node.healthy ? { status: 'healthy', title: 'Healthy' } : { status: 'down', title: 'Down' };
   if (st.draining) return { status: 'degraded', title: 'Draining' };
+  if (st.health === 'unknown') return { status: 'unknown', title: 'Unknown' };
   return { status: st.health, title: st.health === 'healthy' ? 'Healthy' : st.health === 'degraded' ? 'Degraded' : 'Down' };
 }
 
@@ -674,7 +675,7 @@ export function Models() {
         const list = demoMode ? mockGPUNodes : await fetchNodes();
         if (!active || currentAppPath() !== '/models') return;
         setRuntimeByNode(Object.fromEntries((list || []).map((n) => [n.name, n.runtime])));
-        setNodeStates(Object.fromEntries((list || []).map((n) => [n.name, { health: n.health as 'healthy' | 'degraded' | 'down', draining: !!n.draining }])));
+        setNodeStates(Object.fromEntries((list || []).map((n) => [n.name, { health: n.health, draining: !!n.draining }])));
         setReplicaByNode(Object.fromEntries(
           (list || [])
             .filter((n) => (n.schedulingRole === 'head' || n.schedulingRole === 'worker') && n.replicaHead)

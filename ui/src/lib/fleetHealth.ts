@@ -31,6 +31,8 @@ export interface FleetHealth {
 // server keeps the draining, agent and pressure signals on such a worker, so
 // draining, stale agents and VRAM pressure are counted over every node: muting
 // a failing probe must never hide a drain, a silent agent or a full GPU.
+// An unknown (not yet probed) node counts in total but in no health chip, so
+// healthy + degraded + down can add up to less than total.
 export function computeFleetHealth(nodes: GPUNode[]): FleetHealth {
   const counted = nodes.filter(n => !n.headlessWorker);
   const workerNodes = nodes.filter(n => !!n.headlessWorker);
@@ -73,9 +75,10 @@ export const WORKER_DOT_TITLE = 'Worker host: probe failing is expected for a he
 
 // nodeDotTitle is the dot's tooltip and accessible name. A draining worker keeps
 // both facts; an undefined result lets the dot fall back to its own label.
-export function nodeDotTitle(n: Pick<GPUNode, 'draining' | 'headlessWorker'>): string | undefined {
+export function nodeDotTitle(n: Pick<GPUNode, 'draining' | 'headlessWorker' | 'health'>): string | undefined {
   if (n.draining && n.headlessWorker) return `Draining. ${WORKER_DOT_TITLE}`;
   if (n.headlessWorker) return WORKER_DOT_TITLE;
+  if (n.draining && n.health === 'unknown') return 'Draining. Unknown health.';
   return n.draining ? 'Draining' : undefined;
 }
 

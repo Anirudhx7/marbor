@@ -27,16 +27,18 @@ export function mockRuntimeLogLinesFor(node: GPUNode): string[] {
 }
 
 // Sample health history for the static demo. Fixed data, identical on every
-// load: a repeating swing pattern that ends on `base` (the node's visible
-// latest value) and never rises above base + swing.
+// load: a repeating swing pattern that ends on base + swing/2 (mid-range, so
+// no node ends on a dip; the node card shows this last value as its latest
+// percentage) and never rises above base + swing.
 const STEADY_PATTERN = [0.3, 0.7, 0.1, 0.9, 0.5, 0.2, 0.8, 0.4, 0.6, 0.0];
 function steadySeries(base: number, swing: number): number[] {
   return Array.from({ length: 60 }, (_, i) =>
-    i === 59 ? base : base + STEADY_PATTERN[i % STEADY_PATTERN.length] * swing,
+    i === 59 ? base + swing / 2 : base + STEADY_PATTERN[i % STEADY_PATTERN.length] * swing,
   );
 }
 
-// Fixed 0/1 up-down sample, four ups for every down, same on every load.
+// Fixed 0/1 up-down sample, same on every load: four 0s then a 1, repeated,
+// so the last value is 1 (what the node card shows).
 function upDownSeries(): number[] {
   return Array.from({ length: 60 }, (_, i) => (i % 5 === 4 ? 1 : 0));
 }

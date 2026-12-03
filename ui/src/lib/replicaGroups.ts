@@ -216,6 +216,8 @@ export function deriveConfirmedGroups(nodes: readonly GPUNode[]): ConfirmedGroup
   return groups;
 }
 
+// unknown deliberately ties healthy at rank 0: it never raises the worst
+// health, and confirmedChip handles it with its own check below.
 const HEALTH_RANK: Record<GPUNode['health'], number> = { unknown: 0, healthy: 0, degraded: 1, down: 2 };
 
 export function confirmedChip(g: ConfirmedGroup): StatusChip {

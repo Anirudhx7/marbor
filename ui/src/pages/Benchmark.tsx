@@ -128,7 +128,7 @@ export function Benchmark() {
   const [history, setHistory] = useState<BenchmarkRun[]>([]);
   const [historyError, setHistoryError] = useState<string | null>(null);
 
-  const healthyNodes = useMemo(() => nodes.filter(n => n.health !== 'down'), [nodes]);
+  const healthyNodes = useMemo(() => nodes.filter(n => n.health === 'healthy' || n.health === 'degraded'), [nodes]);
 
   // refreshHistory is called from three places (mount, the phase==='done'
   // effect below, and handleReset) with no shared scope to thread a local
@@ -149,7 +149,7 @@ export function Benchmark() {
     let active = true;
     if (demoMode) {
       setNodes(mockGPUNodes);
-      const healthy = mockGPUNodes.filter(n => n.health !== 'down');
+      const healthy = mockGPUNodes.filter(n => n.health === 'healthy' || n.health === 'degraded');
       if (healthy.length === 1) setSelectedNode(healthy[0].name);
       setHistory(getMockBenchmarkRuns());
       setLoading(false);
@@ -159,7 +159,7 @@ export function Benchmark() {
       .then(ns => {
         if (!active) return;
         setNodes(ns);
-        const healthy = ns.filter(n => n.health !== 'down');
+        const healthy = ns.filter(n => n.health === 'healthy' || n.health === 'degraded');
         if (healthy.length === 1) setSelectedNode(healthy[0].name);
       })
       .catch(() => { if (active) setRunError('Failed to load nodes - refresh the page to retry.'); })
