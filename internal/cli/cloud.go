@@ -30,11 +30,13 @@ func runCloudProvidersList(flags *globalFlags, stdout, stderr io.Writer) int {
 	if err != nil {
 		return reportError(err, stderr)
 	}
-	providers, err := client.CloudProviders()
+	providers, raw, err := client.CloudProvidersRaw()
 	if err != nil {
 		return reportError(err, stderr)
 	}
-	if handled, code := emitJSON(stdout, stderr, flags.jsonOutput, providers); handled {
+	// The body is printed as the server sent it, so a new secret-bearing
+	// field must be masked server side; the CLI does not filter fields.
+	if handled, code := emitRawJSON(stdout, stderr, flags.jsonOutput, raw); handled {
 		return code
 	}
 	tw := newTabWriter(stdout)

@@ -21,11 +21,11 @@ func runPulls(flags *globalFlags, stdout, stderr io.Writer) int {
 	if err != nil {
 		return reportError(err, stderr)
 	}
-	pulls, err := client.ActivePulls()
+	pulls, raw, err := client.ActivePullsRaw()
 	if err != nil {
 		return reportError(err, stderr)
 	}
-	if handled, code := emitJSON(stdout, stderr, flags.jsonOutput, pulls); handled {
+	if handled, code := emitRawJSON(stdout, stderr, flags.jsonOutput, raw); handled {
 		return code
 	}
 	tw := newTabWriter(stdout)
@@ -149,11 +149,11 @@ func runPredictiveDecisions(flags *globalFlags, stdout, stderr io.Writer) int {
 	if err != nil {
 		return reportError(err, stderr)
 	}
-	decisions, err := client.PredictiveDecisions()
+	decisions, raw, err := client.PredictiveDecisionsRaw()
 	if err != nil {
 		return reportError(err, stderr)
 	}
-	if handled, code := emitJSON(stdout, stderr, flags.jsonOutput, decisions); handled {
+	if handled, code := emitRawEnvelopeJSON(stdout, stderr, flags.jsonOutput, raw); handled {
 		return code
 	}
 	tw := newTabWriter(stdout)
@@ -177,11 +177,11 @@ func runPrefixLocalityStats(flags *globalFlags, stdout, stderr io.Writer) int {
 	if err != nil {
 		return reportError(err, stderr)
 	}
-	stats, err := client.PrefixLocalityStats()
+	stats, raw, err := client.PrefixLocalityStatsRaw()
 	if err != nil {
 		return reportError(err, stderr)
 	}
-	if handled, code := emitJSON(stdout, stderr, flags.jsonOutput, stats); handled {
+	if handled, code := emitRawEnvelopeJSON(stdout, stderr, flags.jsonOutput, raw); handled {
 		return code
 	}
 	counted := stats.Hits > 0 || stats.Misses > 0

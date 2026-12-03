@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -14,12 +17,12 @@ func runModels(flags *globalFlags, stdout, stderr io.Writer) int {
 		return reportError(err, stderr)
 	}
 
-	models, err := client.Models()
+	models, raw, err := client.ModelsRaw()
 	if err != nil {
 		return reportError(err, stderr)
 	}
 
-	if handled, code := emitJSON(stdout, stderr, flags.jsonOutput, models); handled {
+	if handled, code := emitRawEnvelopeJSON(stdout, stderr, flags.jsonOutput, raw); handled {
 		return code
 	}
 
@@ -66,9 +69,20 @@ func runModelsFleet(flags *globalFlags, driftedOnly bool, stdout, stderr io.Writ
 		return reportError(err, stderr)
 	}
 
-	models, err := client.Models()
+	models, raw, err := client.ModelsRaw()
 	if err != nil {
 		return reportError(err, stderr)
+	}
+
+	if flags.jsonOutput && driftedOnly {
+		filteredRaw, err := filterDriftedRaw(raw)
+		if err != nil {
+			return reportError(err, stderr)
+		}
+		raw = filteredRaw
+	}
+	if handled, code := emitRawEnvelopeJSON(stdout, stderr, flags.jsonOutput, raw); handled {
+		return code
 	}
 
 	filtered := models.Models
@@ -83,10 +97,6 @@ func runModelsFleet(flags *globalFlags, driftedOnly bool, stdout, stderr io.Writ
 		// Preserve the wrapper's metadata but swap the list for filtered.
 		models.Models = filtered
 		models.TotalModels = len(filtered)
-	}
-
-	if handled, code := emitJSON(stdout, stderr, flags.jsonOutput, models); handled {
-		return code
 	}
 
 	tw := newTabWriter(stdout)
@@ -265,12 +275,12 @@ func runModelsList(flags *globalFlags, node string, stdout, stderr io.Writer) in
 		return reportError(err, stderr)
 	}
 
-	models, err := client.NodeModels(node)
+	models, raw, err := client.NodeModelsRaw(node)
 	if err != nil {
 		return reportError(err, stderr)
 	}
 
-	if handled, code := emitJSON(stdout, stderr, flags.jsonOutput, models); handled {
+	if handled, code := emitRawEnvelopeJSON(stdout, stderr, flags.jsonOutput, raw); handled {
 		return code
 	}
 
@@ -284,4 +294,78 @@ func runModelsList(flags *globalFlags, node string, stdout, stderr io.Writer) in
 		return ExitServerError
 	}
 	return ExitOK
+}
+
+// filterDriftedRaw keeps only the drifted entries of a fleet models body,
+// working on the raw JSON so every per-entry field and every other envelope
+// field survives. total_models becomes the kept count; a missing or null
+// models list yields an empty one. An entry without digest_mismatch is not
+// drifted. Top-level key order may change (keys come out sorted).
+func filterDriftedRaw(raw json.RawMessage) (json.RawMessage, error) {
+	if string(bytes.TrimSpace(raw)) == "null" {
+		return nil, errNullEnvelope()
+	}
+	var env map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return nil, serverErrorf("could not parse /admin/v1/models response: %v", err)
+	}
+	// Duplicate exact keys are not rejected: the map decode keeps the last
+	// value. Only a key that differs from the expected one in letter case is.
+	for key := range env {
+		if want, ok := caseVariantOf(key); ok {
+			return nil, serverErrorf("could not parse /admin/v1/models response: key %q differs only in case from %q", key, want)
+		}
+	}
+	var entries []json.RawMessage
+	if models, ok := env["models"]; ok {
+		if err := json.Unmarshal(models, &entries); err != nil {
+			return nil, serverErrorf("could not parse /admin/v1/models response: %v", err)
+		}
+	}
+	kept := make([]json.RawMessage, 0, len(entries))
+	for _, entry := range entries {
+		var flag struct {
+			DigestMismatch bool `json:"digest_mismatch"`
+		}
+		if err := json.Unmarshal(entry, &flag); err != nil {
+			return nil, serverErrorf("could not parse /admin/v1/models response: %v", err)
+		}
+		if flag.DigestMismatch {
+			kept = append(kept, entry)
+		}
+	}
+	keptList, err := marshalNoEscape(kept)
+	if err != nil {
+		return nil, serverErrorf("could not encode the filtered models: %v", err)
+	}
+	env["models"] = keptList
+	env["total_models"] = json.RawMessage(strconv.Itoa(len(kept)))
+	out, err := marshalNoEscape(env)
+	if err != nil {
+		return nil, serverErrorf("could not encode the filtered models: %v", err)
+	}
+	return out, nil
+}
+
+// caseVariantOf reports the expected lowercase envelope key that key matches
+// only when letter case is ignored (for example "Models" -> "models").
+func caseVariantOf(key string) (string, bool) {
+	for _, want := range []string{"models", "total_models"} {
+		if key != want && strings.EqualFold(key, want) {
+			return want, true
+		}
+	}
+	return "", false
+}
+
+// marshalNoEscape encodes v without HTML escaping, so a model name holding
+// &, < or > comes out as the server sent it.
+func marshalNoEscape(v any) (json.RawMessage, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimRight(buf.Bytes(), "\n"), nil
 }

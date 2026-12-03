@@ -61,6 +61,26 @@ func emitRawJSON(stdout, stderr io.Writer, jsonOutput bool, raw json.RawMessage)
 	return true, ExitOK
 }
 
+// errNullEnvelope is the server error for a null body where an object was
+// expected.
+func errNullEnvelope() error {
+	return serverErrorf("the server returned null where an object was expected")
+}
+
+// emitRawEnvelopeJSON is emitRawJSON for a body that is an object (an
+// envelope or a stats object). A body of null is not an object, so on the
+// --json path it is a server error with nothing on stdout rather than a
+// made-up empty array. The human path is unaffected.
+func emitRawEnvelopeJSON(stdout, stderr io.Writer, jsonOutput bool, raw json.RawMessage) (bool, int) {
+	if !jsonOutput {
+		return false, 0
+	}
+	if string(bytes.TrimSpace(raw)) == "null" {
+		return true, reportError(errNullEnvelope(), stderr)
+	}
+	return emitRawJSON(stdout, stderr, jsonOutput, raw)
+}
+
 // newTabWriter returns a tabwriter configured the same way for every
 // command's human-readable table output.
 func newTabWriter(w io.Writer) *tabwriter.Writer {
