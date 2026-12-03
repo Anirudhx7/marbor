@@ -634,7 +634,7 @@ func (c *Client) NodeModelsRaw(node string) ([]NodeModelEntry, json.RawMessage, 
 }
 
 // maxAdminBodyBytes caps how much of a raw admin response is read (32 MiB,
-// matching the server's request cap). adminBodyLimit is the value in force,
+// far above any real list). adminBodyLimit is the value in force,
 // a variable only so a test can lower it.
 const maxAdminBodyBytes = 32 << 20
 
