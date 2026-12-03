@@ -232,7 +232,7 @@ test('enabling an agent in the demo stamps no invented fan, RAM or disk figures'
 })
 
 test('mock data has no random values', () => {
-  assert.doesNotMatch(read('src/lib/mockData.ts'), /Math\s*(\.|\[)\s*['"]?random|getRandomValues|randomUUID/)
+  assert.doesNotMatch(read('src/lib/mockData.ts'), /\brandom\b|getRandomValues|randomUUID/)
 })
 
 // Evaluates the demo series helpers straight from mockData.ts source.
@@ -249,9 +249,13 @@ test('steadySeries is fixed, bounded and ends mid-range', () => {
   const a = steadySeries(90, 10)
   assert.equal(a.length, 60)
   assert.equal(a[59], 95)
-  assert.ok(Math.max(...a) <= 100)
+  assert.ok(Math.max(...a) <= 90 + 10)
   assert.ok(Math.min(...a) >= 90)
   assert.deepEqual(a, steadySeries(90, 10))
+  const b = steadySeries(40, 20)
+  assert.equal(b[59], 50)
+  assert.ok(Math.max(...b) <= 60)
+  assert.ok(Math.min(...b) >= 40)
 })
 
 test('upDownSeries is fixed: 12 ones, 48 zeros, ends on 1', () => {

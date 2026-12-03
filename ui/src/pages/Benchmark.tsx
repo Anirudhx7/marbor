@@ -16,6 +16,7 @@ import { CustomSelect } from '../components/Select';
 import { useDemoMode } from '../hooks/useDemoMode';
 import { useTimezone } from '../hooks/useTimezone';
 import { formatDateTimeInZone } from '../lib/time';
+import { isProbedUp } from '../lib/fleetHealth';
 import { Modal } from '../components/Modal';
 import { Button } from '../components/Button';
 import { EmptyState } from '../components/EmptyState';
@@ -128,7 +129,7 @@ export function Benchmark() {
   const [history, setHistory] = useState<BenchmarkRun[]>([]);
   const [historyError, setHistoryError] = useState<string | null>(null);
 
-  const healthyNodes = useMemo(() => nodes.filter(n => n.health === 'healthy' || n.health === 'degraded'), [nodes]);
+  const healthyNodes = useMemo(() => nodes.filter(n => isProbedUp(n)), [nodes]);
 
   // refreshHistory is called from three places (mount, the phase==='done'
   // effect below, and handleReset) with no shared scope to thread a local
@@ -149,7 +150,7 @@ export function Benchmark() {
     let active = true;
     if (demoMode) {
       setNodes(mockGPUNodes);
-      const healthy = mockGPUNodes.filter(n => n.health === 'healthy' || n.health === 'degraded');
+      const healthy = mockGPUNodes.filter(n => isProbedUp(n));
       if (healthy.length === 1) setSelectedNode(healthy[0].name);
       setHistory(getMockBenchmarkRuns());
       setLoading(false);
@@ -159,7 +160,7 @@ export function Benchmark() {
       .then(ns => {
         if (!active) return;
         setNodes(ns);
-        const healthy = ns.filter(n => n.health === 'healthy' || n.health === 'degraded');
+        const healthy = ns.filter(n => isProbedUp(n));
         if (healthy.length === 1) setSelectedNode(healthy[0].name);
       })
       .catch(() => { if (active) setRunError('Failed to load nodes - refresh the page to retry.'); })

@@ -172,7 +172,11 @@ test('the worker status dot is muted, not a health color, in every dot map', () 
   }
   assert.match(label, /worker: 'Worker'/);
   assert.match(label, /unknown: 'Unknown'/);
-  assert.match(read('pages/GPUNodes.tsx'), /unknown: 'text-muted-foreground'/, 'GPUNodes healthColor mutes unknown');
+  const gn = read('pages/GPUNodes.tsx')
+  const hs = gn.indexOf('const healthColor')
+  const he = gn.indexOf('}[dotStatus]', hs)
+  assert.ok(hs >= 0 && he > hs, 'healthColor map anchors found')
+  assert.match(gn.slice(hs, he), /unknown: 'text-muted-foreground'/, 'GPUNodes healthColor mutes unknown')
   assert.match(dot, /\{\.\.\.\(accessibleName \? \{ role: 'img', 'aria-label': accessibleName \} : \{\}\)\}/, 'role=img is tied to aria-label');
   assert.match(dot, /accessibleName = title \?\? \(status === 'worker' \|\| status === 'unknown' \? statusLabels\[status\] : undefined\)/, 'only a titled, worker or unknown dot is named');
   assert.doesNotMatch(dot, /aria-label=\{title \?\? statusLabels\[status\]\}/, 'a dot with no title and no worker status must not be named');

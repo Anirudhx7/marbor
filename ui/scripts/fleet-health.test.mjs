@@ -4,7 +4,7 @@
 // health endpoint's totals.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { computeFleetHealth, isDemoHeadlessWorker, nodeDotStatus, nodeDotTitle, WORKER_DOT_TITLE, workersLabel, workersText } from '../src/lib/fleetHealth.ts';
+import { isProbedUp, residencyDot, computeFleetHealth, isDemoHeadlessWorker, nodeDotStatus, nodeDotTitle, WORKER_DOT_TITLE, workersLabel, workersText } from '../src/lib/fleetHealth.ts';
 
 const node = (name, signals, extra = {}) => ({ id: name, name, health: 'healthy', draining: false, signals, ...extra });
 
@@ -134,4 +134,31 @@ test('an all-unknown fleet has a total but no health chips', () => {
   assert.equal(f.healthy, 0);
   assert.equal(f.degraded, 0);
   assert.equal(f.downNodes.length, 0);
+});
+
+test('isProbedUp is true for healthy and degraded only', () => {
+  assert.equal(isProbedUp({ health: 'healthy' }), true);
+  assert.equal(isProbedUp({ health: 'degraded' }), true);
+  assert.equal(isProbedUp({ health: 'down' }), false);
+  assert.equal(isProbedUp({ health: 'unknown' }), false);
+});
+
+test('Benchmark uses isProbedUp and has no down-only filter', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../src/pages/Benchmark.tsx', import.meta.url), 'utf8');
+  assert.match(src, /isProbedUp\(/);
+  assert.doesNotMatch(src, /!==\s*'down'/);
+});
+
+test('residencyDot maps node state to dot status and title', () => {
+  const st = (health, draining = false) => ({ n: { health, draining } });
+  const dot = (s, healthy = true) => residencyDot(s, { name: 'n', healthy });
+  assert.deepEqual(dot(st('healthy')), { status: 'healthy', title: 'Healthy' });
+  assert.deepEqual(dot(st('degraded')), { status: 'degraded', title: 'Degraded' });
+  assert.deepEqual(dot(st('down')), { status: 'down', title: 'Down' });
+  assert.deepEqual(dot(st('unknown')), { status: 'unknown', title: 'Unknown' });
+  assert.deepEqual(dot(st('healthy', true)), { status: 'degraded', title: 'Draining' });
+  assert.deepEqual(dot(st('unknown', true)), { status: 'degraded', title: 'Draining. Unknown health.' });
+  assert.deepEqual(dot({}, true), { status: 'healthy', title: 'Healthy' });
+  assert.deepEqual(dot({}, false), { status: 'down', title: 'Down' });
 });
