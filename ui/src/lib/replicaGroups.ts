@@ -216,7 +216,7 @@ export function deriveConfirmedGroups(nodes: readonly GPUNode[]): ConfirmedGroup
   return groups;
 }
 
-const HEALTH_RANK: Record<GPUNode['health'], number> = { healthy: 0, degraded: 1, down: 2 };
+const HEALTH_RANK: Record<GPUNode['health'], number> = { unknown: 0, healthy: 0, degraded: 1, down: 2 };
 
 export function confirmedChip(g: ConfirmedGroup): StatusChip {
   if (!g.resolved) return { label: 'Unresolved', tone: 'danger' };
@@ -226,6 +226,8 @@ export function confirmedChip(g: ConfirmedGroup): StatusChip {
   for (const n of g.nodes) if (!n.headlessWorker && HEALTH_RANK[n.health] > HEALTH_RANK[worst]) worst = n.health;
   if (worst === 'down') return { label: 'Down', tone: 'danger' };
   if (worst === 'degraded') return { label: 'Degraded', tone: 'warn' };
+  // An unprobed member is never reported as Healthy.
+  if (g.nodes.some((n) => !n.headlessWorker && n.health === 'unknown')) return { label: 'Unknown', tone: 'muted' };
   return { label: 'Healthy', tone: 'success' };
 }
 

@@ -30,7 +30,7 @@ function expectedSignals(n) {
 }
 
 // Size constants the fixture literals reference (declared above the array).
-const prelude = (src) => (src.match(/^const (?:GB|GiB) = .*;$/gm) ?? []).join('\n');
+const prelude = (src) => (src.match(/^const (?:GB|GiB|STEADY_PATTERN) = .*;$|^function (?:steadySeries|upDownSeries)\([\s\S]*?^}$/gm) ?? []).join('\n');
 
 async function evalArray(literal, name, src = '') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'marbor-signals-'));
@@ -136,6 +136,11 @@ test('withDemoSignals: a headless worker matches none of healthy, degraded or do
     assert.deepEqual(f({ ...base, health, headlessWorker: true }).signals, [], health);
   }
   assert.deepEqual(f({ ...base, health: 'down', headlessWorker: true, draining: true }).signals, ['draining']);
+});
+
+test('withDemoSignals: an unprobed node matches none of healthy, degraded or down', async () => {
+  const f = await loadWithDemoSignals();
+  assert.deepEqual(f({ ...base, health: 'unknown' }).signals, []);
 });
 
 test('the demo fleet carries a headless worker and a real down node', async () => {

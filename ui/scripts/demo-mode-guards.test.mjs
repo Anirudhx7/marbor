@@ -212,4 +212,23 @@ test('a node added in the demo carries no invented temperature or health history
   // Unknown stays unknown: null and an empty history, rendered as N/A and "no data yet".
   assert.match(demoBranch, /temperature:\s*null,/, 'demo node temperature must be null')
   assert.match(demoBranch, /healthHistory:\s*\[\],/, 'demo node health history must be empty')
+  // Not probed yet: health unknown, no invented zero or healthy.
+  assert.match(demoBranch, /health:\s*'unknown',/, 'demo node health must be unknown')
+  assert.match(demoBranch, /uptime:\s*'-',/, 'demo node uptime must be a dash')
+  assert.match(demoBranch, /powerDrawW:\s*null,/, 'demo node power draw must be null')
+  assert.doesNotMatch(demoBranch, /cpuPercent:/, 'demo node must not invent a CPU figure')
+})
+
+test('enabling an agent in the demo stamps no invented fan, RAM or disk figures', () => {
+  const body = handler(gpuNodes, 'handleEnableAgent')
+  const start = body.indexOf('agentPresent: true')
+  assert.ok(start >= 0, 'demo enable-agent branch not found')
+  const demoBranch = body.slice(start, body.indexOf('agentCapabilities', start))
+  for (const field of ['fanPercent', 'ramUsedMB', 'diskFreeGB']) {
+    assert.ok(!demoBranch.includes(`${field}:`), `${field} must not be invented`)
+  }
+})
+
+test('mock data has no random values', () => {
+  assert.doesNotMatch(read('src/lib/mockData.ts'), /Math\.random\(/)
 })

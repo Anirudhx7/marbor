@@ -26,6 +26,21 @@ export function mockRuntimeLogLinesFor(node: GPUNode): string[] {
   ];
 }
 
+// Sample health history for the static demo. Fixed data, identical on every
+// load: a repeating swing pattern that ends on `base` (the node's visible
+// latest value) and never rises above base + swing.
+const STEADY_PATTERN = [0.3, 0.7, 0.1, 0.9, 0.5, 0.2, 0.8, 0.4, 0.6, 0.0];
+function steadySeries(base: number, swing: number): number[] {
+  return Array.from({ length: 60 }, (_, i) =>
+    i === 59 ? base : base + STEADY_PATTERN[i % STEADY_PATTERN.length] * swing,
+  );
+}
+
+// Fixed 0/1 up-down sample, four ups for every down, same on every load.
+function upDownSeries(): number[] {
+  return Array.from({ length: 60 }, (_, i) => (i % 5 === 4 ? 1 : 0));
+}
+
 // withDemoSignals recomputes a demo node's signals after a local demo action
 // (drain, enable agent, unload a model, edit) changes the fields they depend
 // on. The static demo has no server to re-poll; real nodes always carry the
@@ -85,7 +100,7 @@ export const mockGPUNodes: GPUNode[] = [
       { name: 'deepseek-r1:7b', sizeVram: Math.round(9.5 * GiB), gpuPercent: 100, contextLength: 32768 },
       { name: 'nomic-embed-text', sizeVram: Math.round(0.6 * GiB), gpuPercent: 100, contextLength: 8192 },
     ],
-    healthHistory: Array(60).fill(0).map(() => 95 + Math.random() * 5),
+    healthHistory: steadySeries(95, 5),
     coldStarts: 2,
     tokensTotal: 245000,
     avgLatencyMs: 120,
@@ -185,7 +200,7 @@ export const mockGPUNodes: GPUNode[] = [
       { name: 'qwen2.5:14b', sizeVram: Math.round(9.6 * GiB), gpuPercent: 100 },
       { name: 'qwen2.5-coder:14b', sizeVram: Math.round(26.5 * GiB), gpuPercent: 100, contextLength: 32768 },
     ],
-    healthHistory: Array(60).fill(0).map(() => 92 + Math.random() * 8),
+    healthHistory: steadySeries(92, 8),
     coldStarts: 0,
     tokensTotal: 890000,
     avgLatencyMs: 85,
@@ -248,7 +263,7 @@ export const mockGPUNodes: GPUNode[] = [
       { name: 'qwen3:8b', sizeVram: Math.round(5.2 * GiB) },
       { name: 'gemma4:12b', sizeVram: Math.round(7.8 * GiB) },
     ],
-    healthHistory: Array(60).fill(0).map(() => 88 + Math.random() * 10),
+    healthHistory: steadySeries(88, 10),
     coldStarts: 5,
     tokensTotal: 1250000,
     avgLatencyMs: 210,
@@ -316,7 +331,7 @@ export const mockGPUNodes: GPUNode[] = [
     loadedModels: [
       { name: 'phi3:medium', sizeVram: Math.round(4.2 * GiB) },
     ],
-    healthHistory: Array(60).fill(0).map(() => 70 + Math.random() * 25),
+    healthHistory: steadySeries(70, 25),
     coldStarts: 12,
     tokensTotal: 12000,
     avgLatencyMs: 450,
@@ -366,7 +381,7 @@ export const mockGPUNodes: GPUNode[] = [
     loadedModels: [
       { name: 'nomic-embed-text', sizeVram: Math.round(0.6 * GiB) },
     ],
-    healthHistory: Array(60).fill(0).map(() => 96 + Math.random() * 4),
+    healthHistory: steadySeries(96, 4),
     coldStarts: 1,
     tokensTotal: 58000,
     avgLatencyMs: 96,
@@ -414,7 +429,7 @@ export const mockGPUNodes: GPUNode[] = [
     pendingPrewarmMB: 0,
     uptime: 'N/A',
     loadedModels: [],
-    healthHistory: Array(60).fill(0).map(() => Math.random() < 0.8 ? 0 : 1),
+    healthHistory: upDownSeries(),
     // Fleet Health demo example of the "agent stale" badge: an agent IS
     // enrolled for this host but stopped answering - distinct from a node
     // that simply runs agentless by choice (agentStale stays false there).
@@ -461,7 +476,7 @@ export const mockGPUNodes: GPUNode[] = [
     loadedModels: [
       { name: 'meta-llama/Llama-3.1-405B-Instruct', sizeVram: Math.round(61.0 * GiB) },
     ],
-    healthHistory: Array(60).fill(0).map(() => 97 + Math.random() * 3),
+    healthHistory: steadySeries(97, 3),
     coldStarts: 0,
     tokensTotal: 412000,
     avgLatencyMs: 210,
@@ -554,7 +569,7 @@ export const mockGPUNodes: GPUNode[] = [
     pendingPrewarmMB: 0,
     uptime: '9h 12m',
     loadedModels: [],
-    healthHistory: Array(60).fill(0).map(() => 96 + Math.random() * 4),
+    healthHistory: steadySeries(96, 4),
     coldStarts: 0,
     tokensTotal: 0,
     avgLatencyMs: 0,
@@ -600,7 +615,7 @@ export const mockGPUNodes: GPUNode[] = [
     loadedModels: [
       { name: 'meta-llama/Llama-3.1-405B-Instruct', sizeVram: Math.round(61.0 * GiB) },
     ],
-    healthHistory: Array(60).fill(0).map(() => 96 + Math.random() * 4),
+    healthHistory: steadySeries(96, 4),
     coldStarts: 0,
     tokensTotal: 0,
     avgLatencyMs: 0,
@@ -639,7 +654,7 @@ export const mockGPUNodes: GPUNode[] = [
     pendingPrewarmMB: 0,
     uptime: '21d 3h',
     loadedModels: [],
-    healthHistory: Array(60).fill(0).map(() => 97 + Math.random() * 3),
+    healthHistory: steadySeries(97, 3),
     coldStarts: 0,
     tokensTotal: 0,
     avgLatencyMs: 0,

@@ -75,9 +75,13 @@ export interface GPUNode {
   // the node's own /api/ps (real, total unknown); declared = total from
   // config; none = no data.
   vramSource: 'nvidia' | 'agent' | 'api' | 'declared' | 'none';
-  powerDrawW: number;
+  // null only on a node added in the static demo that has not been probed;
+  // a real server always sends a number.
+  powerDrawW: number | null;
   temperature: number | null;
-  health: 'healthy' | 'degraded' | 'down';
+  // 'unknown' only on a node added in the static demo that has not been
+  // probed; a real server never sends it.
+  health: 'healthy' | 'degraded' | 'down' | 'unknown';
   // True for a replica worker whose health probe is failing. A headless worker
   // is expected to fail its probe, so the dashboard shows it as a muted worker
   // instead of down and counts it apart. Raw `health` stays as probed; read
@@ -238,7 +242,7 @@ export interface GPUNode {
   // agentGpuCount/agentGpus are the full multi-GPU array from the agent's
   // gpu resource - agentGpus holds one entry per physical device so the UI
   // can render a per-GPU breakdown instead of only the single aggregate
-  // vramTotalMB/vramUsedMB/temperature/powerDrawW/fanPercent fields above.
+  // vramTotalMB/vramUsedMB/temperature/powerDrawW (null only for an unprobed demo node)/fanPercent fields above.
   agentGpuCount?: number;
   agentGpus?: AgentGPUDevice[];
   driverVersion?: string;

@@ -112,3 +112,12 @@ test('the demo overlay mutes only a confirmed non-head member whose probe is fai
   assert.equal(isDemoHeadlessWorker(false, 'healthy'), false);
   assert.equal(isDemoHeadlessWorker(false, 'degraded'), false);
 });
+
+test('an unprobed node counts in the total but in no health chip', () => {
+  const f = computeFleetHealth([node('a', ['healthy']), node('u', [], { health: 'unknown' })]);
+  assert.equal(f.total, 2);
+  assert.equal(f.healthy, 1);
+  assert.equal(f.degraded, 0);
+  assert.equal(f.downNodes.length, 0);
+  assert.equal(nodeDotStatus({ health: 'unknown' }), 'unknown');
+});

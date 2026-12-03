@@ -161,8 +161,11 @@ test('the worker status dot is muted, not a health color, in every dot map', () 
   assert.match(dot, /worker: 'bg-muted-foreground'/);
   assert.match(dot, /worker: 'shadow-\[[^\]]*--muted-foreground[^\]]*\]'/);
   assert.match(dot, /worker: 'Worker'/);
+  assert.match(dot, /unknown: 'bg-muted-foreground'/);
+  assert.match(dot, /unknown: 'shadow-\[[^\]]*--muted-foreground[^\]]*\]'/);
+  assert.match(dot, /unknown: 'Unknown'/);
   assert.match(dot, /\{\.\.\.\(accessibleName \? \{ role: 'img', 'aria-label': accessibleName \} : \{\}\)\}/, 'role=img is tied to aria-label');
-  assert.match(dot, /accessibleName = title \?\? \(status === 'worker' \? statusLabels\.worker : undefined\)/, 'only a titled or worker dot is named');
+  assert.match(dot, /accessibleName = title \?\? \(status === 'worker' \|\| status === 'unknown' \? statusLabels\[status\] : undefined\)/, 'only a titled or worker dot is named');
   assert.doesNotMatch(dot, /aria-label=\{title \?\? statusLabels\[status\]\}/, 'a dot with no title and no worker status must not be named');
   assert.match(read('lib/fleetHealth.ts'), /WORKER_DOT_TITLE = '[^']*probe failing[^']*'/);
 });
