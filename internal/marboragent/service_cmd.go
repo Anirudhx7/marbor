@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Anirudhx7/marbor/internal/httpredirect"
 	"github.com/Anirudhx7/marbor/internal/marboragent/service"
 	"github.com/Anirudhx7/marbor/internal/winexit"
 )
@@ -151,11 +153,22 @@ func exchangeEnrollmentCode(serverBaseURL, code string) (string, error) {
 		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	// The context above already bounds the call, so no client timeout.
+	resp, err := newRuntimeHTTPClient(0).Do(req)
 	if err != nil {
+		var refused *httpredirect.RefusedError
+		if errors.As(err, &refused) {
+			return "", fmt.Errorf("marbor redirected enrollment to %s; set the marbor address to its final URL (%s)", refused.Target, refused.Reason)
+		}
 		return "", fmt.Errorf("could not reach marbor at %s: %w", serverBaseURL, err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		if target := httpredirect.LocationTarget(resp); target != "" {
+			return "", fmt.Errorf("marbor answered enrollment with a redirect (HTTP %d) to %s that was not followed; set the marbor address to its final URL", resp.StatusCode, target)
+		}
+		return "", fmt.Errorf("marbor answered enrollment with a redirect (HTTP %d) and no Location; set the marbor address to its final URL", resp.StatusCode)
+	}
 	if resp.StatusCode != http.StatusOK {
 		reason, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		reasonStr := strings.TrimSpace(string(reason))

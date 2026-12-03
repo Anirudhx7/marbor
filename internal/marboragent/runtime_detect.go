@@ -57,7 +57,7 @@ var localRuntimePorts = []string{
 type localhostRuntimeDetector struct{ client *http.Client }
 
 func newLocalhostRuntimeDetector() RuntimeDetector {
-	return localhostRuntimeDetector{client: &http.Client{Timeout: 3 * time.Second}}
+	return localhostRuntimeDetector{client: newRuntimeHTTPClient(3 * time.Second)}
 }
 
 func (d localhostRuntimeDetector) Detect(ctx context.Context) (string, string, bool) {

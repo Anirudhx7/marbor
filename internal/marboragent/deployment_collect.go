@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Anirudhx7/marbor/internal/httpredirect"
 )
 
 // deploymentCollector finds the inference runtimes running on this host and
@@ -514,7 +516,8 @@ func (c *deploymentCollector) collectFromDockerSocket(detected []DetectedRuntime
 				return (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "unix", sock)
 			},
 		},
-		Timeout: 3 * time.Second,
+		Timeout:       3 * time.Second,
+		CheckRedirect: httpredirect.SameHost(maxRuntimeRedirects),
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()

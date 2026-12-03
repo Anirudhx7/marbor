@@ -400,7 +400,7 @@ func listViaOllamaTags(ctx context.Context, runtimeURL string) ([]modelEntry, er
 	if err != nil {
 		return nil, err
 	}
-	resp, err := (&http.Client{}).Do(req)
+	resp, err := newRuntimeHTTPClient(0).Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -815,7 +815,7 @@ func fetchLlamaCppRouterModels(ctx context.Context, runtimeURL string) (*llamaCp
 	if err != nil {
 		return nil, err
 	}
-	resp, err := (&http.Client{}).Do(req)
+	resp, err := newRuntimeHTTPClient(0).Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -926,7 +926,7 @@ func unloadViaLlamaCppRouter(ctx context.Context, runtimeURL, model, _, _ string
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := (&http.Client{}).Do(req)
+	resp, err := newRuntimeHTTPClient(0).Do(req)
 	if err != nil {
 		return err
 	}
@@ -1029,7 +1029,7 @@ func healthCheckViaOllamaTags(ctx context.Context, runtimeURL string) error {
 	if err != nil {
 		return err
 	}
-	resp, err := (&http.Client{}).Do(req)
+	resp, err := newRuntimeHTTPClient(0).Do(req)
 	if err != nil {
 		return err
 	}
@@ -1050,7 +1050,7 @@ func healthCheckViaHTTPGet(path string) func(ctx context.Context, runtimeURL str
 		if err != nil {
 			return err
 		}
-		resp, err := (&http.Client{}).Do(req)
+		resp, err := newRuntimeHTTPClient(0).Do(req)
 		if err != nil {
 			return err
 		}

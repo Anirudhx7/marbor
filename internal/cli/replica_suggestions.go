@@ -92,7 +92,7 @@ func (c *Client) suggestionRequestBody(method, fingerprint, action string, paylo
 	}
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
-		return nil, "", serverErrorf("could not reach %s: %v", c.BaseURL, err)
+		return nil, "", c.reachError(err)
 	}
 	defer resp.Body.Close()
 	switch {
@@ -107,6 +107,8 @@ func (c *Client) suggestionRequestBody(method, fingerprint, action string, paylo
 		}
 		_ = json.Unmarshal(raw, &fresh)
 		return nil, fresh.Suggestion.State, userErrorf("%s", readErrorMessage(bytes.NewReader(raw)))
+	case resp.StatusCode >= 300 && resp.StatusCode < 400:
+		return nil, "", c.redirectStatusError(resp)
 	case resp.StatusCode == http.StatusBadRequest, resp.StatusCode == http.StatusNotFound,
 		resp.StatusCode == http.StatusUnprocessableEntity:
 		return nil, "", userErrorf("%s", readErrorMessage(resp.Body))

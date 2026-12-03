@@ -109,7 +109,7 @@ func newSchedulerWithBackends(version string, gpu GPUCollector, host HostCollect
 		rd:            rd,
 		registry:      loadOrCreateRuntimeRegistry(),
 		versionCache:  make(map[string]versionCacheEntry),
-		runtimeClient: &http.Client{Timeout: 5 * time.Second},
+		runtimeClient: newRuntimeHTTPClient(5 * time.Second),
 		deploy:        newDeploymentCollector(false),
 		hostAddrs:     localHostAddrs,
 	}
